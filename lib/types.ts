@@ -105,6 +105,19 @@ export interface Take {
   created_at: string;
 }
 
+export type EventLinkRelationship = "supports" | "contradicts" | "context";
+
+export interface TakeEventLinkInput {
+  eventId: string;
+  relationship: EventLinkRelationship;
+}
+
+export interface LinkedTokenEvent {
+  event: TokenEvent;
+  relationship: EventLinkRelationship;
+  linkedAt: string;
+}
+
 export interface TakeWithMeta extends Take {
   author_name: string | null;
   author_wallet: string | null;
@@ -124,6 +137,8 @@ export interface TakeWithMeta extends Take {
   /** Set only for agent-authored Takes (PRODUCT §11 operator disclosure). */
   agent_name: string | null;
   agent_operator_name: string | null;
+  /** Sourced token events cited by this Take, with relationship and full provenance (#18). */
+  linkedEvents?: LinkedTokenEvent[];
 }
 
 export type ChallengeEvidenceKind =

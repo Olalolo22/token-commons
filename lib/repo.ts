@@ -14,6 +14,7 @@ import {
   type PaperPosition,
   type PaperPositionWithAuthor,
   type Take,
+  type TakeEventLinkInput,
   type TakeWithMeta,
   type Token,
   type TokenEvent,
@@ -363,14 +364,16 @@ export interface CreateTakeInput {
   /** Set when this Take restates a prior published version (PRODUCT §4). */
   versionOfTakeId?: string | null;
   evidence: Omit<Evidence, "id" | "take_id">[];
+  /** Sourced token events cited by this Take (same token, max 8; #18). */
+  eventLinks?: TakeEventLinkInput[];
   isDemo?: boolean;
 }
 
 /**
- * Create a Take and its evidence atomically.
+ * Create a Take, its evidence, and its event links atomically.
  *
- * A Take with half its evidence would misrepresent the argument, so both rows
- * land in one transaction or neither does.
+ * A Take with half its evidence or links would misrepresent the argument, so
+ * all rows land in one transaction or none do.
  *
  * A revision additionally moves the prior version's status to `superseded` in
  * the same transaction. That is the only column it touches: the prior title,
@@ -452,6 +455,14 @@ export async function insertTakeTx(
         e.retrieved_at ?? now,
         e.payload_json ?? null,
       ],
+    );
+  }
+
+  for (const link of input.eventLinks ?? []) {
+    await client.query(
+      `INSERT INTO take_event_links (take_id, event_id, relationship, created_at)
+       VALUES ($1,$2,$3,$4)`,
+      [id, link.eventId, link.relationship, now],
     );
   }
 

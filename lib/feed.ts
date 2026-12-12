@@ -1,5 +1,6 @@
 import type { QueryResultRow } from "pg";
 import { query as dbQuery } from "./db";
+import { listLinkedEventsForTakes } from "./event-links";
 import { getToken, parseJsonColumn, type StoredSnapshot } from "./repo";
 import { marketForToken, type Freshness, type MarketView } from "./market";
 import type { MarketSnapshotPayload } from "./coingecko";
@@ -130,6 +131,7 @@ export type FeedItem =
       id: string;
       at: string;
       provenance: AttributedProvenance;
+      linkedEventIds: string[];
       take: TakeWithMeta;
     }
   | {
@@ -138,6 +140,7 @@ export type FeedItem =
       at: string;
       provenance: AttributedProvenance;
       parent_take_id: string;
+      linkedEventIds: string[];
       fork: FeedFork;
     }
   | {
@@ -868,12 +871,14 @@ export async function hydrateFeedEntries(
     else if (e.kind === "challenge") challengeIds.push(e.id);
   }
 
-  const [eventsById, snapshotsById, takesById, challengesById] = await Promise.all([
-    hydrateEvents(db, eventIds),
-    hydrateSnapshots(db, snapshotIds, now),
-    hydrateTakes(db, takeIds),
-    hydrateChallenges(db, challengeIds),
-  ]);
+  const [eventsById, snapshotsById, takesById, challengesById, linkedEventsByTake] =
+    await Promise.all([
+      hydrateEvents(db, eventIds),
+      hydrateSnapshots(db, snapshotIds, now),
+      hydrateTakes(db, takeIds),
+      hydrateChallenges(db, challengeIds),
+      listLinkedEventsForTakes(takeIds, db),
+    ]);
 
   const timeline: FeedItem[] = [];
   for (const entry of entries) {
@@ -918,7 +923,8 @@ export async function hydrateFeedEntries(
     } else if (entry.kind === "take") {
       const loaded = takesById.get(entry.id);
       if (!loaded) continue;
-      const take = loaded.take;
+      const linkedEvents = linkedEventsByTake.get(loaded.take.id) ?? [];
+      const take: TakeWithMeta = { ...loaded.take, linkedEvents };
       timeline.push({
         kind: "take",
         id: take.id,
@@ -934,13 +940,16 @@ export async function hydrateFeedEntries(
           publishedAt: take.created_at,
           isDemo: take.is_demo,
         },
+        linkedEventIds: linkedEvents.map((l) => l.event.id),
         take,
       });
     } else if (entry.kind === "fork") {
       const loaded = takesById.get(entry.id);
       if (!loaded || !loaded.take.parent_take_id) continue;
+      const linkedEvents = linkedEventsByTake.get(loaded.take.id) ?? [];
       const fork: FeedFork = {
         ...loaded.take,
+        linkedEvents,
         parent_take_id: loaded.take.parent_take_id,
         parent_take_title: loaded.parentTitle,
         parent_take_author_name: loaded.parentAuthorName,
@@ -961,6 +970,7 @@ export async function hydrateFeedEntries(
           isDemo: fork.is_demo,
         },
         parent_take_id: fork.parent_take_id,
+        linkedEventIds: linkedEvents.map((l) => l.event.id),
         fork,
       });
     } else if (entry.kind === "challenge") {

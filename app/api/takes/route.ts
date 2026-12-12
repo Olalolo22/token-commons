@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { currentAccountId } from "@/lib/session";
 import { createTake, getTake, getToken, getTokenById, insertSnapshot, listRevisions, listRootTakesForToken, recentTakes } from "@/lib/repo";
+import { listLinkedEventsForTakes, validateTakeEventLinks } from "@/lib/event-links";
 import { marketForToken } from "@/lib/market";
 import { notifyForkCreated } from "@/lib/notifications";
 import { RATE_LIMITS, rateLimiter } from "@/lib/ratelimit";
@@ -13,7 +14,13 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const tokenId = req.nextUrl.searchParams.get("tokenId");
   const takes = tokenId ? await listRootTakesForToken(tokenId) : await recentTakes(30);
-  return NextResponse.json({ takes });
+  const linkedByTake = await listLinkedEventsForTakes(takes.map((t) => t.id));
+  return NextResponse.json({
+    takes: takes.map((t) => ({
+      ...t,
+      linkedEvents: linkedByTake.get(t.id) ?? [],
+    })),
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -88,6 +95,18 @@ export async function POST(req: NextRequest) {
     if (!check.ok) return NextResponse.json({ error: check.error }, { status: check.status });
   }
 
+  // Every linked event must exist and belong to this same token (D-012; #18).
+  const eventLinksCheck = await validateTakeEventLinks({
+    tokenId: tokenRow.id,
+    eventLinks: input.eventLinks,
+  });
+  if (!eventLinksCheck.ok) {
+    return NextResponse.json(
+      { error: eventLinksCheck.error, code: eventLinksCheck.code },
+      { status: eventLinksCheck.status },
+    );
+  }
+
   // Evidence must be anchored to a real, stored snapshot taken at publication.
   const market = await marketForToken(tokenRow.id);
   const snapshotId = market.payload
@@ -156,6 +175,7 @@ export async function POST(req: NextRequest) {
     parentTakeId: input.parentTakeId ?? null,
     versionOfTakeId: input.versionOfTakeId ?? null,
     evidence,
+    eventLinks: eventLinksCheck.links,
   });
 
   // The parent Take is the recipient's. Telling its author the fork exists is

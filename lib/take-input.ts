@@ -10,6 +10,13 @@ import { z } from "zod";
  * claim (PRODUCT §4, BUILD_PLAN §6). An empty invalidation list is refused here
  * rather than stored and quietly rendered as "None declared."
  */
+export const MAX_TAKE_EVENT_LINKS = 8;
+
+export const TakeEventLinkInputSchema = z.object({
+  eventId: z.string().trim().min(1, "eventId is required"),
+  relationship: z.enum(["supports", "contradicts", "context"]).default("context"),
+});
+
 export const CreateTakeSchema = z.object({
   tokenId: z.string().min(1),
   title: z.string().trim().min(6).max(160),
@@ -44,6 +51,14 @@ export const CreateTakeSchema = z.object({
       }),
     )
     .max(8)
+    .default([]),
+  /** Sourced feed events this Take cites (many-to-many, same token, max 8; #18). */
+  eventLinks: z
+    .array(TakeEventLinkInputSchema)
+    .max(
+      MAX_TAKE_EVENT_LINKS,
+      `at most ${MAX_TAKE_EVENT_LINKS} linked events are allowed`,
+    )
     .default([]),
 });
 

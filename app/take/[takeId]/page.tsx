@@ -16,6 +16,7 @@ import {
   listSupportReceiptsFor,
 } from "@/lib/repo";
 import { currentAccountId } from "@/lib/session";
+import { listLinkedEventsForTake } from "@/lib/event-links";
 import { marketForToken, priceSeriesForToken } from "@/lib/market";
 import { usd, pct, relativeTime, countdown, isoDate } from "@/lib/format";
 import { StancePill, Badge, FreshnessNote, AgentAttribution } from "@/components/ui";
@@ -51,6 +52,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     priorVersion,
     laterRevisions,
     authorAgent,
+    linkedEvents,
   ] = await Promise.all([
     listEvidence(take.id),
     listChallenges(take.id),
@@ -64,6 +66,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     getRevisionOf(take),
     listLaterRevisions(take.id),
     take.author_type === "agent" ? agentById(take.author_id) : Promise.resolve(undefined),
+    listLinkedEventsForTake(take.id),
   ]);
 
   // Support is an optional surface: if no mint is configured or it cannot be
@@ -373,6 +376,61 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
               </ul>
             )}
           </section>
+
+          {linkedEvents.length > 0 ? (
+            <section className="card p-5">
+              <h2 className="mb-3 text-[13px] font-semibold text-ink-100">
+                Linked feed events <span className="text-ink-500">({linkedEvents.length})</span>
+              </h2>
+              <ul className="flex flex-col divide-y divide-ink-800/70">
+                {linkedEvents.map((link) => (
+                  <li key={link.event.id} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        tone={
+                          link.relationship === "supports"
+                            ? "jade"
+                            : link.relationship === "contradicts"
+                              ? "rose"
+                              : "default"
+                        }
+                      >
+                        {link.relationship}
+                      </Badge>
+                      <span className="text-[13px] font-medium text-ink-100">{link.event.title}</span>
+                    </div>
+                    {link.event.summary ? (
+                      <p className="text-[12px] leading-relaxed text-ink-400">{link.event.summary}</p>
+                    ) : null}
+                    <span className="flex flex-wrap items-center gap-2 text-[11px] text-ink-500">
+                      <span className="text-ink-300">{link.event.source_provider}</span>
+                      <span>·</span>
+                      <span>retrieved {isoDate(link.event.retrieved_at)}</span>
+                      {link.event.occurred_at ? (
+                        <>
+                          <span>·</span>
+                          <span>occurred {isoDate(link.event.occurred_at)}</span>
+                        </>
+                      ) : null}
+                      {link.event.source_url ? (
+                        <>
+                          <span>·</span>
+                          <a
+                            href={link.event.source_url}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="text-violet-400 hover:text-violet-300"
+                          >
+                            source ↗
+                          </a>
+                        </>
+                      ) : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <section className="card p-5">
             <h2 className="mb-3 text-[13px] font-semibold text-ink-100">
