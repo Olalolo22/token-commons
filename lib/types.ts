@@ -126,6 +126,13 @@ export interface TakeWithMeta extends Take {
   agent_operator_name: string | null;
 }
 
+export interface ChallengeResponse {
+  body: string;
+  respondedAt: string;
+  editedAt: string | null;
+  edited: boolean;
+}
+
 export interface Challenge {
   id: string;
   take_id: string;
@@ -135,8 +142,31 @@ export interface Challenge {
   evidence_refs_json: string | null;
   response_body: string | null;
   responded_at: string | null;
+  response_edited_at?: string | null;
+  /** Structured one-level author response for discussion rails (#16). */
+  response?: ChallengeResponse | null;
   is_demo?: boolean;
   created_at: string;
+}
+
+export function buildChallengeResponse(row: {
+  response_body: string | null;
+  responded_at: Date | string | null;
+  response_edited_at?: Date | string | null;
+}): ChallengeResponse | null {
+  if (!row.response_body || !row.responded_at) return null;
+  const respondedAt =
+    row.responded_at instanceof Date ? row.responded_at.toISOString() : row.responded_at;
+  const editedAt =
+    row.response_edited_at instanceof Date
+      ? row.response_edited_at.toISOString()
+      : (row.response_edited_at ?? null);
+  return {
+    body: row.response_body,
+    respondedAt,
+    editedAt,
+    edited: editedAt !== null,
+  };
 }
 
 export interface Evaluation {

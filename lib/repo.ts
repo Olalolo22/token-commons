@@ -1,19 +1,21 @@
 import type { PoolClient } from "pg";
 import { execute, newId, nowIso, query, queryOne, transaction } from "./db";
-import type {
-  Challenge,
-  Evaluation,
-  Evidence,
-  ForecastSpec,
-  Stance,
-  PaperDirection,
-  PaperPosition,
-  PaperPositionWithAuthor,
-  Take,
-  TakeWithMeta,
-  Token,
-  TokenEvent,
-  TokenEventType,
+import {
+  buildChallengeResponse,
+  type Challenge,
+  type ChallengeResponse,
+  type Evaluation,
+  type Evidence,
+  type ForecastSpec,
+  type Stance,
+  type PaperDirection,
+  type PaperPosition,
+  type PaperPositionWithAuthor,
+  type Take,
+  type TakeWithMeta,
+  type Token,
+  type TokenEvent,
+  type TokenEventType,
 } from "./types";
 
 /**
@@ -513,8 +515,8 @@ export async function createChallenge(args: {
 
 export async function listChallenges(
   takeId: string,
-): Promise<(Challenge & { author_name: string | null })[]> {
-  return query<Challenge & { author_name: string | null }>(
+): Promise<(Challenge & { author_name: string | null; response: ChallengeResponse | null })[]> {
+  const rows = await query<Challenge & { author_name: string | null }>(
     `SELECT c.*,
             COALESCE(acc.display_name,
                      left(wi.wallet_address, 4) || '…' || right(wi.wallet_address, 4)) AS author_name
@@ -524,6 +526,10 @@ export async function listChallenges(
      WHERE c.take_id = $1 ORDER BY c.created_at ASC`,
     [takeId],
   );
+  return rows.map((row) => ({
+    ...row,
+    response: buildChallengeResponse(row),
+  }));
 }
 
 /* -------------------------------------------------------------- evaluations */

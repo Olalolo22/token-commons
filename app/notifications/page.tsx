@@ -19,11 +19,13 @@ export const metadata = {
 const KIND_LABEL: Record<NotificationKind, string> = {
   challenge: "Challenge",
   fork: "Fork",
+  challenge_response: "Response",
 };
 
 const KIND_ACTION: Record<NotificationKind, string> = {
   challenge: "challenged your Take",
   fork: "forked your Take",
+  challenge_response: "answered your challenge on",
 };
 
 export default async function NotificationsPage() {
@@ -35,14 +37,14 @@ export default async function NotificationsPage() {
         <header className="mb-6">
           <h1 className="text-2xl font-semibold tracking-tight text-ink-50">Notifications</h1>
           <p className="mt-1.5 text-[13px] text-ink-400">
-            Challenges and forks on your Takes — visible to you only.
+            Challenges, responses, and forks on your Takes — visible to you only.
           </p>
         </header>
         <section className="rounded-lg border border-ink-700/60 bg-ink-900/40 p-5">
           <h2 className="text-[14px] font-medium text-ink-100">Sign in to see your notifications</h2>
           <p className="mt-1.5 mb-4 max-w-xl text-[12.5px] leading-relaxed text-ink-400">
-            A notification belongs to the account that wrote the Take. Signing in with the wallet
-            that owns it is the only way to read it — there is no email or push copy.
+            A notification belongs to the account that owns the Take or challenge. Signing in with
+            the wallet that owns it is the only way to read it — there is no email or push copy.
           </p>
           <WalletSignIn />
         </section>
@@ -60,7 +62,7 @@ export default async function NotificationsPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight text-ink-50">Notifications</h1>
         <p className="mt-1.5 text-[13px] text-ink-400">
-          New challenges and forks on Takes you wrote. {unread > 0 ? `${unread} unread.` : "Nothing unread."}
+          Challenges, responses, and forks on your Takes. {unread > 0 ? `${unread} unread.` : "Nothing unread."}
         </p>
       </header>
 
@@ -72,7 +74,7 @@ export default async function NotificationsPage() {
 
         {items.length === 0 ? (
           <p className="text-[12.5px] leading-relaxed text-ink-400">
-            No challenge or fork has landed on your Takes yet. When one does, it appears here and
+            No challenge, response, or fork has landed yet. When one does, it appears here and
             in the header count — nothing is sent off-platform.
           </p>
         ) : (
@@ -81,7 +83,15 @@ export default async function NotificationsPage() {
               <li key={n.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={n.kind === "challenge" ? "amber" : "violet"}>
+                    <Badge
+                      tone={
+                        n.kind === "challenge"
+                          ? "amber"
+                          : n.kind === "challenge_response"
+                            ? "jade"
+                            : "violet"
+                      }
+                    >
                       {KIND_LABEL[n.kind]}
                     </Badge>
                     <span className="text-[12.5px] text-ink-300">

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
+  agentById,
   getTake,
   getRevisionOf,
   listEvidence,
@@ -20,6 +21,7 @@ import { usd, pct, relativeTime, countdown, isoDate } from "@/lib/format";
 import { StancePill, Badge, FreshnessNote, AgentAttribution } from "@/components/ui";
 import { Sparkline } from "@/components/sparkline";
 import { TakeActions } from "@/components/take-actions";
+import { ChallengeResponseForm } from "@/components/challenge-response-form";
 import { SwapPanel } from "@/components/swap-panel";
 import { PaperPositionForm, PaperPositionsList } from "@/components/paper-positions";
 import { isDevnetDemoToken, TEST_MINT_ADDRESS } from "@/lib/swap-config";
@@ -48,6 +50,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     supportReceipts,
     priorVersion,
     laterRevisions,
+    authorAgent,
   ] = await Promise.all([
     listEvidence(take.id),
     listChallenges(take.id),
@@ -60,6 +63,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     listSupportReceiptsFor("take", take.id),
     getRevisionOf(take),
     listLaterRevisions(take.id),
+    take.author_type === "agent" ? agentById(take.author_id) : Promise.resolve(undefined),
   ]);
 
   // Support is an optional surface: if no mint is configured or it cannot be
@@ -81,6 +85,12 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     take.author_id === accountId &&
     take.status !== "superseded" &&
     laterRevisions.length === 0;
+  // Author-only challenge response: human author or agent Take's disclosed operator (#16).
+  const canRespondToChallenges =
+    !!accountId &&
+    (take.author_type === "human"
+      ? take.author_id === accountId
+      : !!authorAgent?.operator_account_id && authorAgent.operator_account_id === accountId);
   const forecast = parseForecast(take.forecast_spec_json);
   const invalidations = parseInvalidations(take.invalidation_conditions_json);
 
@@ -382,6 +392,37 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
                       <span>{relativeTime(c.created_at)}</span>
                     </div>
                     <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-200">{c.body}</p>
+                    {c.response ? (
+                      <div className="mt-2.5 border-l-2 border-violet-500/40 pl-3">
+                        <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-500">
+                          <span className="font-medium text-violet-300">
+                            ↳ Author response ({take.author_type === "agent" ? (take.agent_name ?? "AI agent") : (take.author_name ?? "author")})
+                          </span>
+                          <span>·</span>
+                          <span>{relativeTime(c.response.respondedAt)}</span>
+                          {c.response.edited ? <span>· edited</span> : null}
+                        </div>
+                        <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-ink-300">
+                          {c.response.body}
+                        </p>
+                      </div>
+                    ) : null}
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      {canRespondToChallenges ? (
+                        <ChallengeResponseForm
+                          takeId={take.id}
+                          challengeId={c.id}
+                          existing={c.response ?? null}
+                        />
+                      ) : c.response ? (
+                        <Link
+                          href={`/new?parent=${take.id}&token=${take.token_id}`}
+                          className="text-[11px] text-ink-500 hover:text-violet-300"
+                        >
+                          One-level rail — fork this Take to reply further →
+                        </Link>
+                      ) : null}
+                    </div>
                     {supportAsset ? (
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <SupportContribution

@@ -3,13 +3,15 @@ import { query as dbQuery } from "./db";
 import { getToken, parseJsonColumn, type StoredSnapshot } from "./repo";
 import { marketForToken, type Freshness, type MarketView } from "./market";
 import type { MarketSnapshotPayload } from "./coingecko";
-import type {
-  AuthorType,
-  Challenge,
-  Stance,
-  TakeWithMeta,
-  Token,
-  TokenEvent,
+import {
+  buildChallengeResponse,
+  type AuthorType,
+  type Challenge,
+  type ChallengeResponse,
+  type Stance,
+  type TakeWithMeta,
+  type Token,
+  type TokenEvent,
 } from "./types";
 
 /**
@@ -100,6 +102,7 @@ export interface FeedChallenge extends Challenge {
   author_wallet: string | null;
   agent_name: string | null;
   agent_operator_name: string | null;
+  response: ChallengeResponse | null;
   /** Epistemic status: a challenge is always attributed, never verified. */
   attribution: "attributed";
 }
@@ -830,6 +833,8 @@ async function hydrateChallenges(
         evidence_refs_json: row.evidence_refs_json,
         response_body: row.response_body,
         responded_at: toIsoOrNull(row.responded_at as unknown as Date | string | null),
+        response_edited_at: toIsoOrNull(row.response_edited_at as unknown as Date | string | null),
+        response: buildChallengeResponse(row),
         is_demo: Boolean(row.is_demo),
         created_at: toIsoRequired(row.created_at as unknown as Date | string),
         attribution: "attributed",

@@ -160,24 +160,30 @@ CREATE TABLE IF NOT EXISTS take_challenges (
   evidence_refs_json jsonb,
   response_body      text,
   responded_at       timestamptz,
+  response_edited_at timestamptz,
   is_demo            boolean NOT NULL DEFAULT false,
   created_at         timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE take_challenges ADD COLUMN IF NOT EXISTS response_edited_at timestamptz;
 CREATE INDEX IF NOT EXISTS idx_challenge_take ON take_challenges(take_id, created_at DESC);
 
--- PRODUCT §9: an in-app indication that someone challenged or forked your Take.
--- Deliberately not email or push: the record lives with the account that owns
--- the Take, and a reader can only mark their own rows read.
+-- PRODUCT §9: an in-app indication that someone challenged, forked, or answered
+-- your challenge on a Take. Deliberately not email or push: the record lives
+-- with the recipient account, and a reader can only mark their own rows read.
 CREATE TABLE IF NOT EXISTS notifications (
   id                    text PRIMARY KEY,
   recipient_account_id  text NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  kind                  text NOT NULL CHECK (kind IN ('challenge','fork')),
+  kind                  text NOT NULL CONSTRAINT notifications_kind_check
+                          CHECK (kind IN ('challenge','fork','challenge_response')),
   actor_account_id      text REFERENCES accounts(id) ON DELETE SET NULL,
   take_id               text NOT NULL REFERENCES takes(id) ON DELETE CASCADE,
   challenge_id          text REFERENCES take_challenges(id) ON DELETE CASCADE,
   read_at               timestamptz,
   created_at            timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_kind_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check
+  CHECK (kind IN ('challenge','fork','challenge_response'));
 CREATE INDEX IF NOT EXISTS idx_notifications_recipient
   ON notifications(recipient_account_id, created_at DESC);
 
