@@ -264,7 +264,6 @@ const TAKE_META_SELECT = `
             WHERE s.id = t.baseline_snapshot_id) AS baseline_retrieved_at,
          GREATEST(
            t.created_at,
-           COALESCE((SELECT MAX(e.created_at) FROM take_endorsements e WHERE e.take_id = t.id), t.created_at),
            COALESCE((SELECT MAX(c.created_at) FROM take_challenges c WHERE c.take_id = t.id), t.created_at),
            COALESCE((SELECT MAX(f.created_at) FROM takes f WHERE f.parent_take_id = t.id), t.created_at)
          ) AS last_activity_at

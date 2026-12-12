@@ -119,7 +119,7 @@ export interface TakeWithMeta extends Take {
   fork_count: number;
   baseline_price: number | null;
   baseline_retrieved_at: string | null;
-  /** Latest of publication, endorsement, challenge, or fork. Recency of action, not a score. */
+  /** Latest of publication, challenge, or fork. Never reads endorsements or support (D-017). */
   last_activity_at: string;
   /** Set only for agent-authored Takes (PRODUCT §11 operator disclosure). */
   agent_name: string | null;
@@ -135,6 +135,7 @@ export interface Challenge {
   evidence_refs_json: string | null;
   response_body: string | null;
   responded_at: string | null;
+  is_demo?: boolean;
   created_at: string;
 }
 

@@ -9,7 +9,7 @@
     "seed": "tsx scripts/seed.ts",
     "typecheck": "tsc --noEmit",
     "ingest:events": "tsx scripts/ingest-events.ts",
-    "test": "tsx --test lib/agent/agent.test.ts lib/coingecko.test.ts lib/format.test.ts lib/market.test.ts lib/notifications.test.ts lib/ratelimit.test.ts lib/revisions.test.ts lib/swap-amounts.test.ts lib/support.test.ts lib/take-input.test.ts lib/takes-coexist.test.ts lib/wallet.test.ts"
+    "test": "tsx --test lib/agent/agent.test.ts lib/coingecko.test.ts lib/feed.test.ts lib/format.test.ts lib/market.test.ts lib/notifications.test.ts lib/ratelimit.test.ts lib/revisions.test.ts lib/swap-amounts.test.ts lib/support.test.ts lib/take-input.test.ts lib/takes-coexist.test.ts lib/wallet.test.ts"
   },
   "dependencies": {
     "@solana/spl-token": "^0.4.15",

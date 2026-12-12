@@ -1,28 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
-import { buildTokenFeed, type FeedSort } from "@/lib/feed";
+import { buildTokenFeed, parseFeedQueryParams } from "@/lib/feed";
 import { resolveTokenForPage } from "@/lib/search";
 
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/tokens/{network}/{address}/feed?sort=latest|active
+ * GET /api/tokens/{network}/{address}/feed?sort=latest|active&limit=25&cursor=...
  *
- * One payload: provider-stamped market updates, sourced token events, and
- * every root Take for the token. Challenge and fork counts travel as display
- * metadata; they are not a truth score, and competing Takes are never merged
- * into a canonical one (D-011).
+ * One cursor-paginated payload: provider-stamped market updates, sourced token
+ * events, root Takes, forks (with `parent_take_id`), and attributed challenges
+ * (with `take_id` and author). Challenge, fork, and endorsement counts travel
+ * as display metadata only; ordering never reads endorsements or support
+ * amounts (D-011, D-017).
  */
 export async function GET(
   req: NextRequest,
   ctx: { params: Promise<{ network: string; address: string }> },
 ) {
   const { network, address } = await ctx.params;
-  const rawSort = req.nextUrl.searchParams.get("sort") ?? "latest";
-  if (rawSort !== "latest" && rawSort !== "active") {
-    return NextResponse.json(
-      { error: "sort must be 'latest' or 'active'" },
-      { status: 400 },
-    );
+  const parsed = parseFeedQueryParams(req.nextUrl.searchParams);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
 
   const token = await resolveTokenForPage(
@@ -31,7 +29,11 @@ export async function GET(
   );
   if (!token) return NextResponse.json({ error: "unknown token" }, { status: 404 });
 
-  const feed = await buildTokenFeed(token.network, token.address, rawSort as FeedSort);
+  const feed = await buildTokenFeed(token.network, token.address, parsed.sort, {
+    limit: parsed.limit,
+    cursor: parsed.cursor,
+    rawCursor: parsed.rawCursor,
+  });
   if (!feed) return NextResponse.json({ error: "unknown token" }, { status: 404 });
 
   return NextResponse.json(feed, { headers: { "cache-control": "no-store" } });
