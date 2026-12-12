@@ -3,11 +3,13 @@ import Link from "next/link";
 import { listEventsForToken, listRootTakesForToken, listTakesForToken } from "@/lib/repo";
 import { resolveTokenForPage } from "@/lib/search";
 import { marketForToken, priceSeriesForToken } from "@/lib/market";
+import { getCachedTokenProfile } from "@/lib/token-profile";
 import { usd, pct, compact, relativeTime } from "@/lib/format";
 import { StancePill, Badge, FreshnessNote } from "@/components/ui";
 import { Sparkline } from "@/components/sparkline";
 import { TakeRow } from "@/components/take-row";
 import { EventFeed } from "@/components/event-feed";
+import { TokenAboutPanel } from "@/components/token-about-panel";
 import { SwapPanel } from "@/components/swap-panel";
 import { isDevnetDemoToken, TEST_MINT_ADDRESS } from "@/lib/swap-config";
 
@@ -30,10 +32,11 @@ export default async function TokenPage({
     priceSeriesForToken(token.id, 7),
   ]);
 
-  const [roots, all, events] = await Promise.all([
+  const [roots, all, events, profile] = await Promise.all([
     listRootTakesForToken(token.id),
     listTakesForToken(token.id),
     listEventsForToken(token.id, 25),
+    getCachedTokenProfile(token),
   ]);
   const p = market.payload;
 
@@ -98,6 +101,8 @@ export default async function TokenPage({
           ) : null}
         </div>
       </section>
+
+      <TokenAboutPanel profile={profile} symbol={token.symbol} />
 
       <section id="swap" className="card flex flex-col gap-4 p-5">
         {isDevnetDemoToken(token.network, token.address) ? (

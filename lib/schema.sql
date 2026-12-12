@@ -62,6 +62,19 @@ CREATE TABLE IF NOT EXISTS market_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_snapshot_token ON market_snapshots(token_id, retrieved_at DESC);
 
+-- Cached token profile metadata (PRODUCT §8 layer 1, §11; #15).
+-- Populated by `npm run refresh:token-profiles` (and seed), never fetched per page view.
+CREATE TABLE IF NOT EXISTS token_profiles (
+  id               text PRIMARY KEY,
+  token_id         text NOT NULL UNIQUE REFERENCES tokens(id) ON DELETE CASCADE,
+  provider         text NOT NULL,
+  source_endpoint  text NOT NULL,
+  payload_json     jsonb NOT NULL,
+  observed_at      timestamptz,
+  retrieved_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_token_profiles_token ON token_profiles(token_id);
+
 CREATE TABLE IF NOT EXISTS token_events (
   id               text PRIMARY KEY,
   token_id         text NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
