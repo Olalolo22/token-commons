@@ -1,18 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { currentAccountId } from "@/lib/session";
-import { createChallenge, getTake, listChallenges } from "@/lib/repo";
+import { createChallenge, getSnapshot, getTake, listChallenges } from "@/lib/repo";
+import { validateChallengeInput } from "@/lib/challenge-evidence";
 import { notifyChallengeCreated } from "@/lib/notifications";
 
 export const dynamic = "force-dynamic";
 
-const ChallengeSchema = z.object({
-  body: z.string().trim().min(2).max(4000),
-});
-
 /**
  * A challenge is a one-level objection attached to a Take. It is a comment with
- * a specific job: disagree with the reasoning, and say why.
+ * a specific job: disagree with the reasoning, and say why — optionally backed
+ * by up to 6 structured evidence references (`evidenceRefs`, #17).
  *
  * It is deliberately *not* a fork. A fork is a separate Take with its own
  * author, baseline, horizon and evaluation. A challenge leaves the original
@@ -25,11 +22,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ takeId: st
   if (!take) return NextResponse.json({ error: "unknown take" }, { status: 404 });
 
   const raw = req.headers.get("content-type") ?? "";
-  let body: string | null = null;
+  let payload: unknown;
   if (raw.includes("application/json")) {
     try {
-      const json = (await req.json()) as { body?: unknown };
-      body = typeof json.body === "string" ? json.body : null;
+      payload = await req.json();
     } catch {
       return NextResponse.json({ error: "invalid json" }, { status: 400 });
     }
@@ -37,16 +33,28 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ takeId: st
     try {
       const form = await req.formData();
       const v = form.get("body");
-      body = typeof v === "string" ? v : null;
+      const rawRefs = form.get("evidenceRefs");
+      let evidenceRefs: unknown = [];
+      if (typeof rawRefs === "string" && rawRefs.trim().length > 0) {
+        try {
+          evidenceRefs = JSON.parse(rawRefs);
+        } catch {
+          return NextResponse.json({ error: "invalid evidenceRefs json" }, { status: 400 });
+        }
+      }
+      payload = { body: typeof v === "string" ? v : null, evidenceRefs };
     } catch {
       return NextResponse.json({ error: "invalid form body" }, { status: 400 });
     }
   }
 
-  const parsed = ChallengeSchema.safeParse({ body });
-  if (!parsed.success) {
+  const checked = await validateChallengeInput({
+    payload,
+    lookupSnapshot: (id) => getSnapshot(id),
+  });
+  if (!checked.ok) {
     return NextResponse.json(
-      { error: "a challenge needs at least 2 characters" },
+      { error: checked.error, code: checked.code },
       { status: 400 },
     );
   }
@@ -60,8 +68,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ takeId: st
     takeId,
     authorType: "human",
     authorId: accountId,
-    body: parsed.data.body,
-    evidenceRefs: [],
+    body: checked.body,
+    evidenceRefs: checked.evidenceRefs,
   });
 
   // The challenge is committed; telling the author is best effort and can never
@@ -73,7 +81,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ takeId: st
   });
 
   if (raw.includes("application/json")) {
-    return NextResponse.json({ ok: true, challengeId: id, takeId }, { status: 201 });
+    return NextResponse.json(
+      { ok: true, challengeId: id, takeId, evidenceRefs: checked.evidenceRefs },
+      { status: 201 },
+    );
   }
   return NextResponse.redirect(new URL(`/take/${takeId}`, req.url), { status: 303 });
 }

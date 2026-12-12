@@ -5,8 +5,10 @@ import { marketForToken, type Freshness, type MarketView } from "./market";
 import type { MarketSnapshotPayload } from "./coingecko";
 import {
   buildChallengeResponse,
+  parseChallengeEvidenceRefs,
   type AuthorType,
   type Challenge,
+  type ChallengeEvidenceRef,
   type ChallengeResponse,
   type Stance,
   type TakeWithMeta,
@@ -102,6 +104,7 @@ export interface FeedChallenge extends Challenge {
   author_wallet: string | null;
   agent_name: string | null;
   agent_operator_name: string | null;
+  evidenceRefs: ChallengeEvidenceRef[];
   response: ChallengeResponse | null;
   /** Epistemic status: a challenge is always attributed, never verified. */
   attribution: "attributed";
@@ -831,6 +834,7 @@ async function hydrateChallenges(
           row.agent_operator_display_name ?? row.agent_operator_wallet ?? null,
         body: row.body,
         evidence_refs_json: row.evidence_refs_json,
+        evidenceRefs: parseChallengeEvidenceRefs(row.evidence_refs_json),
         response_body: row.response_body,
         responded_at: toIsoOrNull(row.responded_at as unknown as Date | string | null),
         response_edited_at: toIsoOrNull(row.response_edited_at as unknown as Date | string | null),

@@ -126,6 +126,21 @@ export interface TakeWithMeta extends Take {
   agent_operator_name: string | null;
 }
 
+export type ChallengeEvidenceKind =
+  | "market_metric"
+  | "onchain_metric"
+  | "external_source"
+  | "author_claim";
+
+export interface ChallengeEvidenceRef {
+  kind: ChallengeEvidenceKind;
+  claim: string;
+  provider?: string | null;
+  sourceRef?: string | null;
+  sourceUrl?: string | null;
+  observedAt?: string | null;
+}
+
 export interface ChallengeResponse {
   body: string;
   respondedAt: string;
@@ -140,6 +155,8 @@ export interface Challenge {
   author_id: string;
   body: string;
   evidence_refs_json: string | null;
+  /** Parsed challenge evidence references returned on every read model (#17). */
+  evidenceRefs?: ChallengeEvidenceRef[];
   response_body: string | null;
   responded_at: string | null;
   response_edited_at?: string | null;
@@ -147,6 +164,41 @@ export interface Challenge {
   response?: ChallengeResponse | null;
   is_demo?: boolean;
   created_at: string;
+}
+
+const VALID_EVIDENCE_KINDS = new Set<ChallengeEvidenceKind>([
+  "market_metric",
+  "onchain_metric",
+  "external_source",
+  "author_claim",
+]);
+
+export function parseChallengeEvidenceRefs(raw: unknown): ChallengeEvidenceRef[] {
+  const v = parseJsonValue(raw);
+  if (!Array.isArray(v)) return [];
+  const out: ChallengeEvidenceRef[] = [];
+  for (const item of v) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.kind !== "string" ||
+      !VALID_EVIDENCE_KINDS.has(obj.kind as ChallengeEvidenceKind) ||
+      typeof obj.claim !== "string" ||
+      obj.claim.trim().length === 0
+    ) {
+      continue;
+    }
+    const ref: ChallengeEvidenceRef = {
+      kind: obj.kind as ChallengeEvidenceKind,
+      claim: obj.claim,
+    };
+    if (typeof obj.provider === "string" && obj.provider) ref.provider = obj.provider;
+    if (typeof obj.sourceRef === "string" && obj.sourceRef) ref.sourceRef = obj.sourceRef;
+    if (typeof obj.sourceUrl === "string" && obj.sourceUrl) ref.sourceUrl = obj.sourceUrl;
+    if (typeof obj.observedAt === "string" && obj.observedAt) ref.observedAt = obj.observedAt;
+    out.push(ref);
+  }
+  return out;
 }
 
 export function buildChallengeResponse(row: {

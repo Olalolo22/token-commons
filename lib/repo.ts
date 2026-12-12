@@ -2,7 +2,9 @@ import type { PoolClient } from "pg";
 import { execute, newId, nowIso, query, queryOne, transaction } from "./db";
 import {
   buildChallengeResponse,
+  parseChallengeEvidenceRefs,
   type Challenge,
+  type ChallengeEvidenceRef,
   type ChallengeResponse,
   type Evaluation,
   type Evidence,
@@ -489,13 +491,37 @@ export async function endorse(takeId: string, accountId: string): Promise<boolea
 
 /* --------------------------------------------------------------- challenges */
 
-export async function createChallenge(args: {
+export interface CreateChallengeInput {
   takeId: string;
   authorType: "human" | "agent";
   authorId: string;
   body: string;
-  evidenceRefs: string[];
-}): Promise<string> {
+  evidenceRefs: ChallengeEvidenceRef[];
+}
+
+export async function insertChallengeTx(
+  client: Pick<PoolClient, "query">,
+  args: CreateChallengeInput,
+  id: string = newId("chal"),
+  now: string = nowIso(),
+): Promise<string> {
+  await client.query(
+    `INSERT INTO take_challenges (id, take_id, author_type, author_id, body, evidence_refs_json, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
+    [
+      id,
+      args.takeId,
+      args.authorType,
+      args.authorId,
+      args.body,
+      JSON.stringify(args.evidenceRefs),
+      now,
+    ],
+  );
+  return id;
+}
+
+export async function createChallenge(args: CreateChallengeInput): Promise<string> {
   const id = newId("chal");
   await execute(
     `INSERT INTO take_challenges (id, take_id, author_type, author_id, body, evidence_refs_json, created_at)
@@ -515,7 +541,13 @@ export async function createChallenge(args: {
 
 export async function listChallenges(
   takeId: string,
-): Promise<(Challenge & { author_name: string | null; response: ChallengeResponse | null })[]> {
+): Promise<
+  (Challenge & {
+    author_name: string | null;
+    evidenceRefs: ChallengeEvidenceRef[];
+    response: ChallengeResponse | null;
+  })[]
+> {
   const rows = await query<Challenge & { author_name: string | null }>(
     `SELECT c.*,
             COALESCE(acc.display_name,
@@ -528,6 +560,7 @@ export async function listChallenges(
   );
   return rows.map((row) => ({
     ...row,
+    evidenceRefs: parseChallengeEvidenceRefs(row.evidence_refs_json),
     response: buildChallengeResponse(row),
   }));
 }

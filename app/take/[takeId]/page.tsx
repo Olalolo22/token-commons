@@ -392,6 +392,30 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
                       <span>{relativeTime(c.created_at)}</span>
                     </div>
                     <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-200">{c.body}</p>
+                    {c.evidenceRefs.length > 0 ? (
+                      <ul className="mt-2 flex flex-col gap-1.5 border-t border-ink-800/70 pt-2">
+                        {c.evidenceRefs.map((ref, idx) => (
+                          <li key={idx} className="flex flex-wrap items-center gap-2 text-[11.5px] text-ink-400">
+                            <Badge>{ref.kind.replace(/_/g, " ")}</Badge>
+                            <span className="text-ink-200">{ref.claim}</span>
+                            {ref.provider ? <span className="text-ink-500">· {ref.provider}</span> : null}
+                            {ref.sourceRef ? (
+                              <span className="tnum text-[10.5px] text-ink-500">({ref.sourceRef})</span>
+                            ) : null}
+                            {ref.sourceUrl ? (
+                              <a
+                                href={ref.sourceUrl}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                                className="text-violet-400 hover:text-violet-300"
+                              >
+                                source ↗
+                              </a>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                     {c.response ? (
                       <div className="mt-2.5 border-l-2 border-violet-500/40 pl-3">
                         <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-500">
