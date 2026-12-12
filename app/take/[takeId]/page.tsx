@@ -310,7 +310,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
             </p>
 
             {isDevnetDemoToken(take.token_network, take.token_address) ? (
-              <SwapPanel takeId={take.id} takeTitle={take.title} />
+              <SwapPanel takeId={take.id} takeTitle={take.title} initialSide={null} />
             ) : (
               <div className="flex flex-col gap-2">
                 <div className="flex flex-col gap-1.5 rounded-md border border-ink-700/80 bg-ink-850 px-3 py-3">
@@ -327,7 +327,12 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
                     checked. It does not change the Take&apos;s evaluation.
                   </span>
                 </div>
-                <SwapPanel takeId={take.id} takeTitle={take.title} demoTradeSymbol={take.token_symbol} />
+                <SwapPanel
+                  takeId={take.id}
+                  takeTitle={take.title}
+                  demoTradeSymbol={take.token_symbol}
+                  initialSide={null}
+                />
               </div>
             )}
 
@@ -533,6 +538,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
             <div className="mt-4 border-t border-ink-800 pt-4">
               <TakeActions
                 takeId={take.id}
+                stance={take.stance}
                 initialEndorsed={viewerEndorsed}
                 endorsementCount={take.endorsement_count}
               />
