@@ -11,7 +11,7 @@ import { execute, newId, nowIso, query, queryOne } from "./db";
  * so a failed insert is logged and dropped rather than failing the action.
  */
 
-export type NotificationKind = "challenge" | "fork";
+export type NotificationKind = "challenge" | "fork" | "challenge_response";
 
 /** The fields of a Take that decide who, if anyone, should hear about it. */
 export interface NotifiableAuthor {
@@ -53,6 +53,23 @@ export function resolveNotificationRecipient(args: {
 }): string | null {
   const owner =
     args.take.author_type === "human" ? args.take.author_id : args.operatorAccountId;
+  if (!owner) return null;
+  if (owner === args.actorAccountId) return null;
+  return owner;
+}
+
+/**
+ * The recipient when a Take author responds to a challenge (#16): the
+ * challenger (or the disclosed operator of an agent challenger), never the
+ * actor themselves.
+ */
+export function resolveChallengeResponseRecipient(args: {
+  challenge: Pick<NotifiableAuthor, "author_type" | "author_id">;
+  operatorAccountId: string | null;
+  actorAccountId: string;
+}): string | null {
+  const owner =
+    args.challenge.author_type === "human" ? args.challenge.author_id : args.operatorAccountId;
   if (!owner) return null;
   if (owner === args.actorAccountId) return null;
   return owner;
@@ -136,6 +153,44 @@ export async function notifyForkCreated(args: {
     challengeId: null,
     recordId: args.forkTakeId,
   });
+}
+
+/**
+ * The Take author answered a challenge (#16). Notifies the challenger (best
+ * effort so a notification failure never rolls back the saved response).
+ */
+export async function notifyChallengeResponded(args: {
+  takeId: string;
+  challenge: NotifiableAuthor;
+  actorAccountId: string;
+}): Promise<void> {
+  try {
+    let operatorAccountId: string | null = null;
+    if (args.challenge.author_type === "agent") {
+      const row = await queryOne<{ operator_account_id: string | null }>(
+        "SELECT operator_account_id FROM agents WHERE id = $1",
+        [args.challenge.author_id],
+      );
+      operatorAccountId = row?.operator_account_id ?? null;
+    }
+    const recipient = resolveChallengeResponseRecipient({
+      challenge: args.challenge,
+      operatorAccountId,
+      actorAccountId: args.actorAccountId,
+    });
+    if (!recipient) return;
+    await execute(
+      `INSERT INTO notifications
+         (id, recipient_account_id, kind, actor_account_id, take_id, challenge_id, created_at)
+       VALUES ($1,$2,'challenge_response',$3,$4,$5,$6)`,
+      [newId("ntf"), recipient, args.actorAccountId, args.takeId, args.challenge.id, nowIso()],
+    );
+  } catch (err) {
+    console.error(
+      `notification write failed (challenge_response ${args.challenge.id}):`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 /** Recent notifications for one account, newest first. */

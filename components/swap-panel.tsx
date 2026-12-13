@@ -9,8 +9,15 @@ import {
   POOL_VENUE_LABEL,
   SWAP_SLIPPAGE_PRESETS_BPS,
   explorerTxUrl,
-  shortAddress,
+  abbreviateAddress,
 } from "@/lib/swap-config";
+import {
+  TRADE_PREFILL_EVENT,
+  tradePrefillCaption,
+  type TakeInteractionAction,
+  type TradePrefillDetail,
+  type TradeSide,
+} from "@/lib/trade-direction";
 import { Badge } from "@/components/ui";
 
 /**
@@ -26,9 +33,9 @@ import { Badge } from "@/components/ui";
  *   4. submit — broadcast, then poll for confirmation; only a confirmed
  *               signature is rendered as success
  *
- * Copy rules from PRODUCT §5: this is a spot swap. `Buy token` and `Sell token`
- * mean exactly that, and no state on this panel calls it a long, a short, or a
- * leveraged position.
+ * Copy rules from PRODUCT §5 / §11 (D-006, D-015): spot swap only. `Buy` and
+ * `Sell` mean spot swap in and spot swap out (requiring the user to hold the
+ * token). No borrow, no leverage, and no liquidation.
  */
 
 interface VenueLeg {
@@ -86,8 +93,6 @@ interface Receipt {
   note: string | null;
 }
 
-type Side = "buy" | "sell";
-
 /** Symbols differ per venue; compare loosely so the caveat only appears when it applies. */
 function isSameAsset(a: string, b: string): boolean {
   return a.trim().toUpperCase() === b.trim().toUpperCase();
@@ -110,6 +115,8 @@ export function SwapPanel({
   takeId = null,
   takeTitle = null,
   demoTradeSymbol = null,
+  initialSide = "buy",
+  prefill = null,
 }: {
   /** When set, the confirmed receipt is linked to this Take (trade_intents.take_id). */
   takeId?: string | null;
@@ -120,10 +127,26 @@ export function SwapPanel({
    * pool's token, and the Take is context.
    */
   demoTradeSymbol?: string | null;
+  /**
+   * Optional prefilled side (`"buy"`, `"sell"`, or `null` for no side selected).
+   * Prefilling never creates an order, moves funds, or records a position (D-015).
+   */
+  initialSide?: TradeSide | null;
+  /**
+   * Controlled prefill trigger (e.g. from row-level Endorse/Challenge/Trade on
+   * the unified token feed surface). Changing `key` updates the selected side
+   * without submitting anything or creating any intent.
+   */
+  prefill?: {
+    key: number;
+    side: TradeSide | null;
+    action: TakeInteractionAction | null;
+  } | null;
 }) {
   const [pool, setPool] = useState<PoolInfo | null>(null);
   const [poolError, setPoolError] = useState<string | null>(null);
-  const [side, setSide] = useState<Side>("buy");
+  const [side, setSide] = useState<TradeSide | null>(initialSide);
+  const [prefillNote, setPrefillNote] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [slippageBps, setSlippageBps] = useState<number>(100);
 
@@ -142,6 +165,38 @@ export function SwapPanel({
   const [signError, setSignError] = useState<string | null>(null);
 
   const quoteSeq = useRef(0);
+
+  useEffect(() => {
+    if (!prefill) return;
+    setSide(prefill.side);
+    setPrefillNote(prefill.action ? tradePrefillCaption(prefill.side, prefill.action) : null);
+    setBuilt(null);
+    setBuiltKey(null);
+    setReceipt(null);
+    setSignError(null);
+    setBuildError(null);
+  }, [prefill]);
+
+  // Accept optional prefill from endorse/challenge on the same Take (#19).
+  // Pure UI state update: creates no order, moves no funds, records no intent.
+  useEffect(() => {
+    if (!takeId) return;
+    function onPrefill(event: Event) {
+      const detail = (event as CustomEvent<TradePrefillDetail>).detail;
+      if (!detail || detail.takeId !== takeId) return;
+      setSide(detail.side);
+      setPrefillNote(tradePrefillCaption(detail.side, detail.action));
+      setBuilt(null);
+      setBuiltKey(null);
+      setReceipt(null);
+      setSignError(null);
+      setBuildError(null);
+    }
+    window.addEventListener(TRADE_PREFILL_EVENT, onPrefill);
+    return () => {
+      window.removeEventListener(TRADE_PREFILL_EVENT, onPrefill);
+    };
+  }, [takeId]);
 
   const loadPool = useCallback(async () => {
     setPoolError(null);
@@ -172,8 +227,8 @@ export function SwapPanel({
     void loadPool();
   }, [loadPool]);
 
-  const inputLeg = pool ? (side === "buy" ? pool.quote : pool.token) : null;
-  const outputLeg = pool ? (side === "buy" ? pool.token : pool.quote) : null;
+  const inputLeg = pool && side ? (side === "buy" ? pool.quote : pool.token) : null;
+  const outputLeg = pool && side ? (side === "buy" ? pool.token : pool.quote) : null;
 
   const atoms = useMemo(() => {
     if (!inputLeg) return null;
@@ -190,10 +245,10 @@ export function SwapPanel({
 
   // A quote is a snapshot of reserves. Any change to what it priced invalidates
   // both the quote and any transaction built from it.
-  const paramsKey = `${side}:${amount.trim()}:${slippageBps}`;
+  const paramsKey = `${side ?? "none"}:${amount.trim()}:${slippageBps}`;
 
   useEffect(() => {
-    if (!pool || atoms === null || inputLeg === null) {
+    if (!pool || !side || atoms === null || inputLeg === null) {
       setQuote(null);
       setQuoteError(null);
       setQuoting(false);
@@ -235,7 +290,7 @@ export function SwapPanel({
     return () => {
       clearTimeout(timer);
     };
-  }, [atoms, inputLeg, pool, slippageBps]);
+  }, [atoms, inputLeg, pool, side, slippageBps]);
 
   useEffect(() => {
     if (builtKey !== null && builtKey !== paramsKey) {
@@ -249,7 +304,7 @@ export function SwapPanel({
   const quoteExpired = quote ? new Date(quote.expiresAt).getTime() < Date.now() : false;
 
   async function review() {
-    if (!pool || atoms === null || !inputLeg || !quote) return;
+    if (!pool || !side || atoms === null || !inputLeg || !quote) return;
     setBuilding(true);
     setBuildError(null);
     setReceipt(null);
@@ -298,7 +353,7 @@ export function SwapPanel({
   }
 
   async function signAndSubmit() {
-    if (!built || built.simulation.ok !== true) return;
+    if (!built || !side || built.simulation.ok !== true) return;
     setSignError(null);
     setSubmitting(true);
     try {
@@ -422,6 +477,7 @@ export function SwapPanel({
   const canReview =
     !building &&
     !quoting &&
+    side !== null &&
     quote !== null &&
     !quoteExpired &&
     atoms !== null &&
@@ -444,14 +500,15 @@ export function SwapPanel({
             rel="noreferrer noopener"
             className="tnum text-[11px] text-ink-500 hover:text-ink-300"
           >
-            {pool.venue} · pool {shortAddress(pool.pool)}
+            {pool.venue} · pool {abbreviateAddress(pool.pool)}
           </a>
         ) : null}
       </div>
 
       <p className="text-[11.5px] leading-relaxed text-ink-500">
-        A spot swap on Solana devnet against a live pool. Test tokens only — no real funds move. This is
-        not a long, short, or leveraged position, and no wallet is ever signed on your behalf.
+        A spot swap on Solana devnet against a live pool. Test tokens only — no real funds move. Buy
+        and Sell are spot swaps only (selling requires holding the token; no borrow, leverage, or
+        liquidation), and no wallet is ever signed on your behalf.
         {pool ? (
           <>
             {" "}
@@ -467,6 +524,12 @@ export function SwapPanel({
           </>
         ) : null}
       </p>
+
+      {prefillNote ? (
+        <p className="rounded-md border border-jade-500/25 bg-jade-500/5 px-3 py-2 text-[11.5px] text-ink-200">
+          {prefillNote}
+        </p>
+      ) : null}
 
       {takeId ? (
         <p className="rounded-md border border-violet-500/25 bg-violet-500/5 px-3 py-2 text-[11.5px] text-ink-300">
@@ -492,12 +555,16 @@ export function SwapPanel({
       {pool ? (
         <>
           <div className="grid grid-cols-2 gap-1 rounded-lg border border-ink-700 bg-ink-850 p-1">
-            {(["buy", "sell"] as Side[]).map((s) => (
+            {(["buy", "sell"] as TradeSide[]).map((s) => (
               <button
                 key={s}
                 type="button"
-                onClick={() => setSide(s)}
+                onClick={() => {
+                  setSide(s);
+                  setPrefillNote(null);
+                }}
                 disabled={busy}
+                aria-pressed={side === s}
                 className={`rounded-md px-3 py-2 text-[12.5px] font-medium transition ${
                   side === s
                     ? "bg-violet-500 text-white"
@@ -509,6 +576,17 @@ export function SwapPanel({
             ))}
           </div>
 
+          {side === null ? (
+            <p className="text-[11.5px] text-ink-400">
+              No side selected. Choose <span className="text-ink-200">Buy</span> or{" "}
+              <span className="text-ink-200">Sell</span> above to preview a spot swap.
+            </p>
+          ) : side === "sell" ? (
+            <p className="text-[11px] text-ink-500">
+              Spot sell swaps out {pool.token.symbol} already held in your wallet.
+            </p>
+          ) : null}
+
           <div className="flex flex-col gap-2">
             <div className="text-[11px] uppercase tracking-wider text-ink-400">You pay</div>
             <div className="flex items-center gap-2 rounded-md border border-ink-700 bg-ink-850 px-3 py-2 focus-within:border-violet-500">
@@ -516,12 +594,12 @@ export function SwapPanel({
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value.slice(0, 32))}
-                disabled={busy}
+                disabled={busy || side === null}
                 placeholder="0.00"
-                className="tnum w-full bg-transparent text-[16px] text-ink-50 outline-none placeholder:text-ink-500"
+                className="tnum w-full bg-transparent text-[16px] text-ink-50 outline-none placeholder:text-ink-500 disabled:opacity-50"
                 aria-label="Amount to spend"
               />
-              <span className="text-[12px] font-medium text-ink-300">{inputLeg?.symbol}</span>
+              <span className="text-[12px] font-medium text-ink-300">{inputLeg?.symbol ?? "—"}</span>
             </div>
             {amountProblem ? <span className="text-[11.5px] text-rose-400">{amountProblem}</span> : null}
             <div className="flex items-center gap-2 text-[11px] text-ink-500">
@@ -691,7 +769,7 @@ export function SwapPanel({
                       rel="noreferrer noopener"
                       className="tnum text-violet-400 hover:text-violet-300"
                     >
-                      {shortAddress(receipt.signature)} · explorer ↗
+                      {abbreviateAddress(receipt.signature)} · explorer ↗
                     </a>
                   ) : null}
                   {takeId ? (

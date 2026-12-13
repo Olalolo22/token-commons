@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithWallet } from "@/lib/wallet-client";
-import { shortAddr } from "@/lib/format";
+import { abbreviateAddr } from "@/lib/format";
 import { Badge } from "@/components/ui";
 
 /**
@@ -156,7 +156,7 @@ export function PayoutWalletPicker({
         </button>
         {saved ? (
           <span className="text-[11.5px] text-jade-400">
-            Payout wallet updated to {shortAddr(saved)}.
+            Payout wallet updated to {abbreviateAddr(saved)}.
           </span>
         ) : null}
       </div>

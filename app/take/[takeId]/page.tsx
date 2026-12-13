@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
+  agentById,
   getTake,
   getRevisionOf,
   listEvidence,
@@ -15,11 +16,13 @@ import {
   listSupportReceiptsFor,
 } from "@/lib/repo";
 import { currentAccountId } from "@/lib/session";
+import { listLinkedEventsForTake } from "@/lib/event-links";
 import { marketForToken, priceSeriesForToken } from "@/lib/market";
 import { usd, pct, relativeTime, countdown, isoDate } from "@/lib/format";
 import { StancePill, Badge, FreshnessNote, AgentAttribution } from "@/components/ui";
 import { Sparkline } from "@/components/sparkline";
 import { TakeActions } from "@/components/take-actions";
+import { ChallengeResponseForm } from "@/components/challenge-response-form";
 import { SwapPanel } from "@/components/swap-panel";
 import { PaperPositionForm, PaperPositionsList } from "@/components/paper-positions";
 import { isDevnetDemoToken, TEST_MINT_ADDRESS } from "@/lib/swap-config";
@@ -48,6 +51,8 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     supportReceipts,
     priorVersion,
     laterRevisions,
+    authorAgent,
+    linkedEvents,
   ] = await Promise.all([
     listEvidence(take.id),
     listChallenges(take.id),
@@ -60,6 +65,8 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     listSupportReceiptsFor("take", take.id),
     getRevisionOf(take),
     listLaterRevisions(take.id),
+    take.author_type === "agent" ? agentById(take.author_id) : Promise.resolve(undefined),
+    listLinkedEventsForTake(take.id),
   ]);
 
   // Support is an optional surface: if no mint is configured or it cannot be
@@ -81,6 +88,12 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     take.author_id === accountId &&
     take.status !== "superseded" &&
     laterRevisions.length === 0;
+  // Author-only challenge response: human author or agent Take's disclosed operator (#16).
+  const canRespondToChallenges =
+    !!accountId &&
+    (take.author_type === "human"
+      ? take.author_id === accountId
+      : !!authorAgent?.operator_account_id && authorAgent.operator_account_id === accountId);
   const forecast = parseForecast(take.forecast_spec_json);
   const invalidations = parseInvalidations(take.invalidation_conditions_json);
 
@@ -297,7 +310,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
             </p>
 
             {isDevnetDemoToken(take.token_network, take.token_address) ? (
-              <SwapPanel takeId={take.id} takeTitle={take.title} />
+              <SwapPanel takeId={take.id} takeTitle={take.title} initialSide={null} />
             ) : (
               <div className="flex flex-col gap-2">
                 <div className="flex flex-col gap-1.5 rounded-md border border-ink-700/80 bg-ink-850 px-3 py-3">
@@ -314,7 +327,12 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
                     checked. It does not change the Take&apos;s evaluation.
                   </span>
                 </div>
-                <SwapPanel takeId={take.id} takeTitle={take.title} demoTradeSymbol={take.token_symbol} />
+                <SwapPanel
+                  takeId={take.id}
+                  takeTitle={take.title}
+                  demoTradeSymbol={take.token_symbol}
+                  initialSide={null}
+                />
               </div>
             )}
 
@@ -364,6 +382,61 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
             )}
           </section>
 
+          {linkedEvents.length > 0 ? (
+            <section className="card p-5">
+              <h2 className="mb-3 text-[13px] font-semibold text-ink-100">
+                Linked feed events <span className="text-ink-500">({linkedEvents.length})</span>
+              </h2>
+              <ul className="flex flex-col divide-y divide-ink-800/70">
+                {linkedEvents.map((link) => (
+                  <li key={link.event.id} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        tone={
+                          link.relationship === "supports"
+                            ? "jade"
+                            : link.relationship === "contradicts"
+                              ? "rose"
+                              : "default"
+                        }
+                      >
+                        {link.relationship}
+                      </Badge>
+                      <span className="text-[13px] font-medium text-ink-100">{link.event.title}</span>
+                    </div>
+                    {link.event.summary ? (
+                      <p className="text-[12px] leading-relaxed text-ink-400">{link.event.summary}</p>
+                    ) : null}
+                    <span className="flex flex-wrap items-center gap-2 text-[11px] text-ink-500">
+                      <span className="text-ink-300">{link.event.source_provider}</span>
+                      <span>·</span>
+                      <span>retrieved {isoDate(link.event.retrieved_at)}</span>
+                      {link.event.occurred_at ? (
+                        <>
+                          <span>·</span>
+                          <span>occurred {isoDate(link.event.occurred_at)}</span>
+                        </>
+                      ) : null}
+                      {link.event.source_url ? (
+                        <>
+                          <span>·</span>
+                          <a
+                            href={link.event.source_url}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="text-violet-400 hover:text-violet-300"
+                          >
+                            source ↗
+                          </a>
+                        </>
+                      ) : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
           <section className="card p-5">
             <h2 className="mb-3 text-[13px] font-semibold text-ink-100">
               Challenges <span className="text-ink-500">({challenges.length})</span>
@@ -382,6 +455,61 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
                       <span>{relativeTime(c.created_at)}</span>
                     </div>
                     <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-200">{c.body}</p>
+                    {c.evidenceRefs.length > 0 ? (
+                      <ul className="mt-2 flex flex-col gap-1.5 border-t border-ink-800/70 pt-2">
+                        {c.evidenceRefs.map((ref, idx) => (
+                          <li key={idx} className="flex flex-wrap items-center gap-2 text-[11.5px] text-ink-400">
+                            <Badge>{ref.kind.replace(/_/g, " ")}</Badge>
+                            <span className="text-ink-200">{ref.claim}</span>
+                            {ref.provider ? <span className="text-ink-500">· {ref.provider}</span> : null}
+                            {ref.sourceRef ? (
+                              <span className="tnum text-[10.5px] text-ink-500">({ref.sourceRef})</span>
+                            ) : null}
+                            {ref.sourceUrl ? (
+                              <a
+                                href={ref.sourceUrl}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                                className="text-violet-400 hover:text-violet-300"
+                              >
+                                source ↗
+                              </a>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {c.response ? (
+                      <div className="mt-2.5 border-l-2 border-violet-500/40 pl-3">
+                        <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-500">
+                          <span className="font-medium text-violet-300">
+                            ↳ Author response ({take.author_type === "agent" ? (take.agent_name ?? "AI agent") : (take.author_name ?? "author")})
+                          </span>
+                          <span>·</span>
+                          <span>{relativeTime(c.response.respondedAt)}</span>
+                          {c.response.edited ? <span>· edited</span> : null}
+                        </div>
+                        <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-ink-300">
+                          {c.response.body}
+                        </p>
+                      </div>
+                    ) : null}
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      {canRespondToChallenges ? (
+                        <ChallengeResponseForm
+                          takeId={take.id}
+                          challengeId={c.id}
+                          existing={c.response ?? null}
+                        />
+                      ) : c.response ? (
+                        <Link
+                          href={`/new?parent=${take.id}&token=${take.token_id}`}
+                          className="text-[11px] text-ink-500 hover:text-violet-300"
+                        >
+                          One-level rail — fork this Take to reply further →
+                        </Link>
+                      ) : null}
+                    </div>
                     {supportAsset ? (
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <SupportContribution
@@ -410,6 +538,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
             <div className="mt-4 border-t border-ink-800 pt-4">
               <TakeActions
                 takeId={take.id}
+                stance={take.stance}
                 initialEndorsed={viewerEndorsed}
                 endorsementCount={take.endorsement_count}
               />

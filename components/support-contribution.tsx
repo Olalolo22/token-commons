@@ -44,7 +44,7 @@ interface ReceiptResult {
   problems?: string[];
 }
 
-function short(a: string): string {
+function abbreviate(a: string): string {
   return a.length <= 12 ? a : `${a.slice(0, 4)}…${a.slice(-4)}`;
 }
 
@@ -191,7 +191,7 @@ export function SupportContribution({
           rel="noreferrer noopener"
           className="tnum text-[11.5px] text-violet-400 hover:text-violet-300"
         >
-          {short(receipt.signature)} · explorer ↗
+          {abbreviate(receipt.signature)} · explorer ↗
         </a>
         <button
           type="button"
@@ -215,13 +215,13 @@ export function SupportContribution({
           You are about to send <span className="font-semibold">{formatAtoms(review.amountAtomic, review.asset.decimals, 6)} {review.asset.symbol}</span>{" "}
           on <span className="font-semibold">{review.asset.network}</span> to support{" "}
           <span className="text-ink-100">&ldquo;{label}&rdquo;</span>. The wallet you sign with must be{" "}
-          <span className="tnum">{short(review.payerWalletAddress)}</span>.
+          <span className="tnum">{abbreviate(review.payerWalletAddress)}</span>.
         </p>
         <div className="flex flex-col gap-1 rounded-md border border-ink-700 bg-ink-900/60 p-2.5 text-[11.5px]">
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-ink-400">Asset</span>
             <span className="tnum text-ink-200">
-              {review.asset.symbol} · {short(review.asset.mint)}
+              {review.asset.symbol} · {abbreviate(review.asset.mint)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-3">
@@ -232,7 +232,7 @@ export function SupportContribution({
             <span className="text-ink-400">
               {review.recipient.viaOperator ? "Recipient (agent operator)" : "Recipient"}
             </span>
-            <span className="tnum text-ink-200">{short(review.recipient.walletAddress)}</span>
+            <span className="tnum text-ink-200">{abbreviate(review.recipient.walletAddress)}</span>
           </div>
           {review.recipient.viaOperator ? (
             <p className="text-[11px] text-ink-500">

@@ -3,20 +3,31 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchSession, signInWithWallet, type SessionInfo } from "@/lib/wallet-client";
+import {
+  direction,
+  TRADE_PREFILL_EVENT,
+  type TakeInteractionAction,
+  type TradePrefillDetail,
+  type TradeSide,
+} from "@/lib/trade-direction";
+import type { Stance } from "@/lib/types";
 
 /**
  * The interactive parts of a Take page: sign in, endorse, and post a challenge.
  *
- * These are kept together because they share one precondition — you must be
- * signed in — and because showing three separate "connect your wallet" buttons
- * on one page is worse than showing one honest state.
+ * Endorsing or challenging never obligates a trade, never creates a trade
+ * intent, and never records a paper position (D-015). When the reader acts, we
+ * derive any suggested trade side solely via `direction(stance, action)` (#19)
+ * and optionally prefill the trade panel without executing anything.
  */
 export function TakeActions({
   takeId,
+  stance,
   initialEndorsed,
   endorsementCount,
 }: {
   takeId: string;
+  stance: Stance;
   initialEndorsed: boolean;
   endorsementCount: number;
 }) {
@@ -28,10 +39,27 @@ export function TakeActions({
   const [error, setError] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [posted, setPosted] = useState(false);
+  const [tradePrompt, setTradePrompt] = useState<{
+    action: TakeInteractionAction;
+    side: TradeSide | null;
+  } | null>(null);
 
   useEffect(() => {
     fetchSession().then(setSession).catch(() => setSession({ signedIn: false }));
   }, []);
+
+  const openTradePanel = useCallback(
+    (action: TakeInteractionAction, scrollToPanel: boolean) => {
+      const side = direction(stance, action);
+      setTradePrompt({ action, side });
+      const detail: TradePrefillDetail = { takeId, side, action };
+      window.dispatchEvent(new CustomEvent<TradePrefillDetail>(TRADE_PREFILL_EVENT, { detail }));
+      if (scrollToPanel) {
+        document.getElementById("trade")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    },
+    [stance, takeId],
+  );
 
   const signIn = useCallback(async () => {
     setError(null);
@@ -67,6 +95,8 @@ export function TakeActions({
       }
       if (!json.alreadyEndorsed && !endorsed) setCount((c) => c + 1);
       setEndorsed(true);
+      // Prefill the trade panel via direction(stance, "endorse") — creates no order or intent (D-015).
+      openTradePanel("endorse", false);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -101,6 +131,8 @@ export function TakeActions({
       }
       setComment("");
       setPosted(true);
+      // Prefill the trade panel via direction(stance, "challenge") — creates no order or intent (D-015).
+      openTradePanel("challenge", false);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -153,7 +185,8 @@ export function TakeActions({
           {endorsed ? `Endorsed · ${count}` : busy === "endorse" ? "Endorsing…" : `Endorse (${count})`}
         </button>
         <span className="text-[11px] text-ink-500">
-          Endorsement says a Take is worth reading. It never affects the outcome score.
+          Endorsement says a Take is worth reading. It never affects the outcome score and creates no
+          trade obligation.
         </span>
         <a
           href="#trade"
@@ -162,6 +195,29 @@ export function TakeActions({
           Act on it →
         </a>
       </div>
+
+      {tradePrompt ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-violet-500/30 bg-violet-500/5 px-3 py-2 text-[12px] text-ink-300">
+          <span>
+            {tradePrompt.side === "buy"
+              ? "Trade panel prefilled to Buy (optional spot swap)."
+              : tradePrompt.side === "sell"
+                ? "Trade panel prefilled to Sell (optional spot swap out — requires holding the token)."
+                : "Trade panel opened with no side selected for this neutral Take."}
+          </span>
+          <button
+            type="button"
+            onClick={() => openTradePanel(tradePrompt.action, true)}
+            className="rounded-md border border-violet-500/40 bg-violet-500/10 px-2.5 py-1 text-[11.5px] font-medium text-violet-300 hover:bg-violet-500/20"
+          >
+            {tradePrompt.side === "buy"
+              ? "Review Buy →"
+              : tradePrompt.side === "sell"
+                ? "Review Sell →"
+                : "Open trade panel →"}
+          </button>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-2">
         <label className="text-[11px] font-medium uppercase tracking-wider text-ink-400">

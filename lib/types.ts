@@ -105,6 +105,19 @@ export interface Take {
   created_at: string;
 }
 
+export type EventLinkRelationship = "supports" | "contradicts" | "context";
+
+export interface TakeEventLinkInput {
+  eventId: string;
+  relationship: EventLinkRelationship;
+}
+
+export interface LinkedTokenEvent {
+  event: TokenEvent;
+  relationship: EventLinkRelationship;
+  linkedAt: string;
+}
+
 export interface TakeWithMeta extends Take {
   author_name: string | null;
   author_wallet: string | null;
@@ -119,11 +132,35 @@ export interface TakeWithMeta extends Take {
   fork_count: number;
   baseline_price: number | null;
   baseline_retrieved_at: string | null;
-  /** Latest of publication, endorsement, challenge, or fork. Recency of action, not a score. */
+  /** Latest of publication, challenge, or fork. Never reads endorsements or support (D-017). */
   last_activity_at: string;
   /** Set only for agent-authored Takes (PRODUCT §11 operator disclosure). */
   agent_name: string | null;
   agent_operator_name: string | null;
+  /** Sourced token events cited by this Take, with relationship and full provenance (#18). */
+  linkedEvents?: LinkedTokenEvent[];
+}
+
+export type ChallengeEvidenceKind =
+  | "market_metric"
+  | "onchain_metric"
+  | "external_source"
+  | "author_claim";
+
+export interface ChallengeEvidenceRef {
+  kind: ChallengeEvidenceKind;
+  claim: string;
+  provider?: string | null;
+  sourceRef?: string | null;
+  sourceUrl?: string | null;
+  observedAt?: string | null;
+}
+
+export interface ChallengeResponse {
+  body: string;
+  respondedAt: string;
+  editedAt: string | null;
+  edited: boolean;
 }
 
 export interface Challenge {
@@ -133,9 +170,70 @@ export interface Challenge {
   author_id: string;
   body: string;
   evidence_refs_json: string | null;
+  /** Parsed challenge evidence references returned on every read model (#17). */
+  evidenceRefs?: ChallengeEvidenceRef[];
   response_body: string | null;
   responded_at: string | null;
+  response_edited_at?: string | null;
+  /** Structured one-level author response for discussion rails (#16). */
+  response?: ChallengeResponse | null;
+  is_demo?: boolean;
   created_at: string;
+}
+
+const VALID_EVIDENCE_KINDS = new Set<ChallengeEvidenceKind>([
+  "market_metric",
+  "onchain_metric",
+  "external_source",
+  "author_claim",
+]);
+
+export function parseChallengeEvidenceRefs(raw: unknown): ChallengeEvidenceRef[] {
+  const v = parseJsonValue(raw);
+  if (!Array.isArray(v)) return [];
+  const out: ChallengeEvidenceRef[] = [];
+  for (const item of v) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.kind !== "string" ||
+      !VALID_EVIDENCE_KINDS.has(obj.kind as ChallengeEvidenceKind) ||
+      typeof obj.claim !== "string" ||
+      obj.claim.trim().length === 0
+    ) {
+      continue;
+    }
+    const ref: ChallengeEvidenceRef = {
+      kind: obj.kind as ChallengeEvidenceKind,
+      claim: obj.claim,
+    };
+    if (typeof obj.provider === "string" && obj.provider) ref.provider = obj.provider;
+    if (typeof obj.sourceRef === "string" && obj.sourceRef) ref.sourceRef = obj.sourceRef;
+    if (typeof obj.sourceUrl === "string" && obj.sourceUrl) ref.sourceUrl = obj.sourceUrl;
+    if (typeof obj.observedAt === "string" && obj.observedAt) ref.observedAt = obj.observedAt;
+    out.push(ref);
+  }
+  return out;
+}
+
+export function buildChallengeResponse(row: {
+  response_body: string | null;
+  responded_at: Date | string | null;
+  response_edited_at?: Date | string | null;
+}): ChallengeResponse | null {
+  if (!row.response_body || !row.responded_at) return null;
+  const respondedAt =
+    row.responded_at instanceof Date ? row.responded_at.toISOString() : row.responded_at;
+  const editedAt =
+    row.response_edited_at instanceof Date
+      ? row.response_edited_at.toISOString()
+      : (row.response_edited_at ?? null);
+  return {
+    body: row.response_body,
+    respondedAt,
+    editedAt,
+    edited: editedAt !== null,
+  };
 }
 
 export interface Evaluation {

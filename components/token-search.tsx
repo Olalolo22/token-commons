@@ -30,7 +30,7 @@ interface Payload {
   degraded?: { source: string; error: string }[];
 }
 
-function short(addr: string) {
+function abbreviate(addr: string) {
   return addr.length > 12 ? `${addr.slice(0, 4)}…${addr.slice(-4)}` : addr;
 }
 
@@ -173,7 +173,7 @@ export function TokenSearch() {
                     <span className="tnum flex items-center gap-1.5 text-[10.5px] text-ink-500">
                       <span className="text-ink-400">{r.network}</span>
                       <span>·</span>
-                      <span>{short(r.address)}</span>
+                      <span>{abbreviate(r.address)}</span>
                       {r.match === "coingecko" ? (
                         <>
                           <span>·</span>
