@@ -308,3 +308,28 @@ CREATE TABLE IF NOT EXISTS nonces (
   expires_at      timestamptz NOT NULL,
   used_at         timestamptz
 );
+
+-- On-chain Take attestation records (PRODUCT §4, ARCHITECTURE §8, D-001, #20).
+-- Tracks pre-broadcast submission, confirmed PDA publication, and failed-write
+-- retry state. Authoritative verification always compares against the chain PDA.
+CREATE TABLE IF NOT EXISTS take_attestations (
+  id              text PRIMARY KEY,
+  take_id         text NOT NULL UNIQUE REFERENCES takes(id) ON DELETE CASCADE,
+  network         text NOT NULL,
+  program_id      text NOT NULL,
+  pda_address     text NOT NULL,
+  author_wallet   text NOT NULL,
+  author_kind     integer NOT NULL CHECK (author_kind IN (0, 1)),
+  take_id_hash    text NOT NULL,
+  content_hash    text NOT NULL,
+  schema_version  text NOT NULL,
+  status          text NOT NULL DEFAULT 'submitted'
+                    CHECK (status IN ('submitted','confirmed','failed')),
+  tx_signature    text UNIQUE,
+  slot            bigint,
+  published_at    timestamptz,
+  error_message   text,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_take_attestations_pda ON take_attestations(pda_address);
