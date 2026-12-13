@@ -3,8 +3,7 @@ use anchor_lang::prelude::*;
 pub mod validation;
 use validation::{validate_attestation_args, ValidationFailure, TAKE_ATTESTATION_SPACE};
 
-// Placeholder program id; run `anchor keys sync` before building/deploying to devnet.
-declare_id!("F5K7QedNUjd6qzMcsVcJF972mDJYhaUGybAn2AhLvT3g");
+declare_id!("GQrGbfY4NYq5xotkrzpm3N5HfkhqoTn2wht3feTTU8KJ");
 
 /// Token Commons Take Attestation Program (#20).
 ///

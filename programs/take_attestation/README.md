@@ -24,22 +24,26 @@ Minimal, write-once on-chain attestation program for Token Commons Takes (`PRODU
   - Uses `#[account(init, ...)]` so attesting the same `take_id` twice is a hard on-chain failure rather than an overwrite.
   - Discriminator: `sha256("global:attest_take")[0..8]`.
 
+## Live Devnet Deployment
+
+- **Network**: Solana Devnet (`https://api.devnet.solana.com`)
+- **Program ID**: `GQrGbfY4NYq5xotkrzpm3N5HfkhqoTn2wht3feTTU8KJ`
+- **Deploy transaction**: `5QYqN8eQtniZDXBDECCR8zu3PnQZqEdzxXqiNHMazgEMDrBfkctPMQCj33eJD4SdSMitTSqvZLtj6uwicANwqecd`
+- **Verified smoke-test PDA**: `HuTpsZwSRARzniP2EB9FjVFHuAmEsgf8VDxdUAthPkFq` (tx `sLbXESd5XWgC5Km2mGRBx37a1YrucfLuPEQuo88tH2atuRqLjutNb3M844SKNjZeosQzFJh9XE3FM6AbbbGpSeS`)
+
 ## Build & Deploy to Devnet
 
-Requires Solana CLI and Anchor CLI (`0.30.1`) with a funded devnet keypair:
+Requires Solana CLI (`cargo-build-sbf`) or Anchor CLI (`0.30.x`) with a funded devnet keypair:
 
 ```bash
-# 1. Sync generated program keypair into Anchor.toml and declare_id!
-anchor keys sync
+# 1. Build BPF binary
+cargo-build-sbf --manifest-path programs/take_attestation/Cargo.toml --sbf-out-dir target/deploy
 
-# 2. Build BPF binary & IDL
-anchor build
+# 2. Deploy to Solana devnet
+solana program deploy target/deploy/take_attestation.so --program-id target/deploy/take_attestation-keypair.json --url https://api.devnet.solana.com
 
-# 3. Deploy to Solana devnet
-anchor deploy --provider.cluster devnet
-
-# 4. Copy the deployed program id into .env
-# TAKE_ATTESTATION_PROGRAM_ID=<deployed-program-id>
+# 3. Set the deployed program id in .env
+TAKE_ATTESTATION_PROGRAM_ID=GQrGbfY4NYq5xotkrzpm3N5HfkhqoTn2wht3feTTU8KJ
 ```
 
 ## Independent Verification

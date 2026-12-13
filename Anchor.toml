@@ -6,10 +6,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-take_attestation = "F5K7QedNUjd6qzMcsVcJF972mDJYhaUGybAn2AhLvT3g"
+take_attestation = "GQrGbfY4NYq5xotkrzpm3N5HfkhqoTn2wht3feTTU8KJ"
 
 [programs.devnet]
-take_attestation = "F5K7QedNUjd6qzMcsVcJF972mDJYhaUGybAn2AhLvT3g"
+take_attestation = "GQrGbfY4NYq5xotkrzpm3N5HfkhqoTn2wht3feTTU8KJ"
 
 [registry]
 url = "https://api.apr.dev"
