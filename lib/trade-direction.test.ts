@@ -70,3 +70,25 @@ test("no client component source under components/ contains the word 'short'", (
     );
   }
 });
+
+test("token page consumes buildTokenFeed, getCachedTokenProfile, and TokenFeedSurface (#21)", () => {
+  const pagePath = path.join(process.cwd(), "app", "token", "[network]", "[address]", "page.tsx");
+  const src = fs.readFileSync(pagePath, "utf8");
+  assert.match(src, /\bbuildTokenFeed\b/, "token page must consume buildTokenFeed (#21)");
+  assert.match(src, /\bgetCachedTokenProfile\b/, "token page must read cached token profile (#15)");
+  assert.match(src, /\bTokenFeedSurface\b/, "token page must mount TokenFeedSurface (#21)");
+  assert.doesNotMatch(src, /\bEventFeed\b/, "token page must not render a separated EventFeed block");
+  assert.doesNotMatch(src, /\bshort\b/i, "token page must not contain the word 'short'");
+});
+
+test("all interactive trade-prefill surfaces import direction() from lib/trade-direction (#19, #21)", () => {
+  for (const rel of ["components/take-actions.tsx", "components/token-feed-surface.tsx"]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+    assert.match(
+      src,
+      /from\s+["']@\/lib\/trade-direction["']/,
+      `${rel} must import direction() from @/lib/trade-direction`,
+    );
+    assert.match(src, /\bdirection\s*\(/, `${rel} must call direction() rather than duplicating logic`);
+  }
+});

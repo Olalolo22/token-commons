@@ -17,10 +17,12 @@ export function ChallengeResponseForm({
   takeId,
   challengeId,
   existing,
+  onSaved,
 }: {
   takeId: string;
   challengeId: string;
   existing: ChallengeResponse | null;
+  onSaved?: () => void;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -51,6 +53,7 @@ export function ChallengeResponseForm({
         return;
       }
       setOpen(false);
+      onSaved?.();
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

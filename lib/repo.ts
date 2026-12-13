@@ -500,6 +500,30 @@ export async function endorse(takeId: string, accountId: string): Promise<boolea
   return changed > 0;
 }
 
+/** Ids of Takes on `tokenId` that `accountId` has already endorsed. */
+export async function listEndorsedTakeIdsForToken(
+  accountId: string,
+  tokenId: string,
+): Promise<string[]> {
+  const rows = await query<{ take_id: string }>(
+    `SELECT e.take_id
+       FROM take_endorsements e
+       JOIN takes t ON t.id = e.take_id
+      WHERE e.account_id = $1 AND t.token_id = $2`,
+    [accountId, tokenId],
+  );
+  return rows.map((r) => r.take_id);
+}
+
+/** Agent ids whose disclosed operator is `accountId` (for author-only response auth). */
+export async function listOperatedAgentIds(accountId: string): Promise<string[]> {
+  const rows = await query<{ id: string }>(
+    "SELECT id FROM agents WHERE operator_account_id = $1",
+    [accountId],
+  );
+  return rows.map((r) => r.id);
+}
+
 /* --------------------------------------------------------------- challenges */
 
 export interface CreateChallengeInput {

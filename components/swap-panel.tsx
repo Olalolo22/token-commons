@@ -14,6 +14,7 @@ import {
 import {
   TRADE_PREFILL_EVENT,
   tradePrefillCaption,
+  type TakeInteractionAction,
   type TradePrefillDetail,
   type TradeSide,
 } from "@/lib/trade-direction";
@@ -115,6 +116,7 @@ export function SwapPanel({
   takeTitle = null,
   demoTradeSymbol = null,
   initialSide = "buy",
+  prefill = null,
 }: {
   /** When set, the confirmed receipt is linked to this Take (trade_intents.take_id). */
   takeId?: string | null;
@@ -130,6 +132,16 @@ export function SwapPanel({
    * Prefilling never creates an order, moves funds, or records a position (D-015).
    */
   initialSide?: TradeSide | null;
+  /**
+   * Controlled prefill trigger (e.g. from row-level Endorse/Challenge/Trade on
+   * the unified token feed surface). Changing `key` updates the selected side
+   * without submitting anything or creating any intent.
+   */
+  prefill?: {
+    key: number;
+    side: TradeSide | null;
+    action: TakeInteractionAction | null;
+  } | null;
 }) {
   const [pool, setPool] = useState<PoolInfo | null>(null);
   const [poolError, setPoolError] = useState<string | null>(null);
@@ -153,6 +165,17 @@ export function SwapPanel({
   const [signError, setSignError] = useState<string | null>(null);
 
   const quoteSeq = useRef(0);
+
+  useEffect(() => {
+    if (!prefill) return;
+    setSide(prefill.side);
+    setPrefillNote(prefill.action ? tradePrefillCaption(prefill.side, prefill.action) : null);
+    setBuilt(null);
+    setBuiltKey(null);
+    setReceipt(null);
+    setSignError(null);
+    setBuildError(null);
+  }, [prefill]);
 
   // Accept optional prefill from endorse/challenge on the same Take (#19).
   // Pure UI state update: creates no order, moves no funds, records no intent.

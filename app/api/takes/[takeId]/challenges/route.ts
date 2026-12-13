@@ -91,5 +91,19 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ takeId: st
 
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ takeId: string }> }) {
   const { takeId } = await ctx.params;
-  return NextResponse.json({ challenges: await listChallenges(takeId) });
+  const [take, challenges] = await Promise.all([getTake(takeId), listChallenges(takeId)]);
+  return NextResponse.json({
+    challenges,
+    take: take
+      ? {
+          id: take.id,
+          title: take.title,
+          stance: take.stance,
+          author_type: take.author_type,
+          author_id: take.author_id,
+          author_name: take.author_name,
+          agent_name: take.agent_name,
+        }
+      : null,
+  });
 }
