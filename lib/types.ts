@@ -98,6 +98,7 @@ export interface Take {
   horizon_at: string;
   invalidation_conditions_json: string;
   forecast_spec_json: string | null;
+  forecast_compiled_json?: string | null;
   baseline_snapshot_id: string | null;
   status: TakeStatus;
   parent_take_id: string | null;
@@ -141,6 +142,23 @@ export interface TakeWithMeta extends Take {
   agent_operator_name: string | null;
   /** Sourced token events cited by this Take, with relationship and full provenance (#18). */
   linkedEvents?: LinkedTokenEvent[];
+  /** Compiled executable forecast predicate, when the Take declares a forecast (#33, #35). */
+  compiledForecast?: {
+    metricId: string;
+    metricLabel: string;
+    field: string;
+    unit: "USD" | "COUNT" | "PERCENT";
+    direction: "higher_is_bullish" | "lower_is_bullish" | "neutral";
+    operator: ForecastSpec["operator"];
+    target: number | null;
+    targetLow: number | null;
+    targetHigh: number | null;
+    horizonDays: number | null;
+    summary: string;
+  } | null;
+  /** Advisory coherence check between stance and compiled predicate (#35). */
+  stanceConsistency?: "consistent" | "inconsistent" | "unknown";
+  consistencyWarning?: string | null;
 }
 
 export type ChallengeEvidenceKind =

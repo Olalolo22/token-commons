@@ -1,4 +1,5 @@
 import type { QueryResultRow } from "pg";
+import { resolveTakePredicateRead } from "./compile-forecast";
 import { query as dbQuery } from "./db";
 import { listLinkedEventsForTakes } from "./event-links";
 import { formatNewsSourceHealthNotes, type NewsSourceHealthRow } from "./news";
@@ -738,6 +739,14 @@ async function hydrateTakes(
       horizon_at: toIsoRequired(row.horizon_at as unknown as Date | string),
       invalidation_conditions_json: row.invalidation_conditions_json,
       forecast_spec_json: row.forecast_spec_json,
+      forecast_compiled_json: row.forecast_compiled_json ?? null,
+      ...resolveTakePredicateRead({
+        stance: row.stance,
+        forecast_spec_json: row.forecast_spec_json,
+        forecast_compiled_json: row.forecast_compiled_json,
+        horizon_at: toIsoRequired(row.horizon_at as unknown as Date | string),
+        created_at: toIsoRequired(row.created_at as unknown as Date | string),
+      }),
       baseline_snapshot_id: row.baseline_snapshot_id,
       status: row.status,
       parent_take_id: row.parent_take_id,

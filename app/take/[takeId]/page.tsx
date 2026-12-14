@@ -16,6 +16,7 @@ import {
   listSupportReceiptsFor,
 } from "@/lib/repo";
 import { currentAccountId } from "@/lib/session";
+import { resolveTakePredicateRead } from "@/lib/compile-forecast";
 import { listLinkedEventsForTake } from "@/lib/event-links";
 import { marketForToken, priceSeriesForToken } from "@/lib/market";
 import { usd, pct, relativeTime, countdown, isoDate } from "@/lib/format";
@@ -218,6 +219,25 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
             </>
           ) : null}
         </div>
+        {(() => {
+          const pred = resolveTakePredicateRead(take);
+          if (!pred.compiledForecast) return null;
+          return (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px]">
+              <span className="tnum inline-flex items-center gap-1.5 rounded-md border border-ink-700/80 bg-ink-900 px-2.5 py-1 text-ink-200">
+                <span className="text-[10.5px] uppercase tracking-wider text-ink-500">
+                  Compiled claim
+                </span>
+                <span>{pred.compiledForecast.summary}</span>
+              </span>
+              {pred.stanceConsistency === "inconsistent" ? (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11.5px] text-amber-300">
+                  ⚠ {pred.consistencyWarning}
+                </span>
+              ) : null}
+            </div>
+          );
+        })()}
       </header>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">

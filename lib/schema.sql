@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS takes (
   horizon_at                    timestamptz NOT NULL,
   invalidation_conditions_json  jsonb NOT NULL DEFAULT '[]'::jsonb,
   forecast_spec_json            jsonb,
+  forecast_compiled_json        jsonb,
   baseline_snapshot_id          text REFERENCES market_snapshots(id),
   status                        text NOT NULL DEFAULT 'open'
                                   CHECK (status IN ('open','resolved','withdrawn','superseded')),
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS takes (
   is_demo                       boolean NOT NULL DEFAULT false,
   created_at                    timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE takes ADD COLUMN IF NOT EXISTS forecast_compiled_json jsonb;
 -- No uniqueness on token_id or (token_id, author_id): many competing root Takes allowed (D-011).
 CREATE INDEX IF NOT EXISTS idx_takes_token ON takes(token_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_takes_parent ON takes(parent_take_id);
