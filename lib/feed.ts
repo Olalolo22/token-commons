@@ -1,6 +1,7 @@
 import type { QueryResultRow } from "pg";
 import { query as dbQuery } from "./db";
 import { listLinkedEventsForTakes } from "./event-links";
+import { formatNewsSourceHealthNotes, type NewsSourceHealthRow } from "./news";
 import { getToken, parseJsonColumn, type StoredSnapshot } from "./repo";
 import { marketForToken, type Freshness, type MarketView } from "./market";
 import type { MarketSnapshotPayload } from "./coingecko";
@@ -1095,6 +1096,17 @@ export async function buildTokenFeed(
   ];
   if (timeline.some((item) => item.provenance.isDemo)) {
     dataNotes.push("Rows marked demo are fixtures, not observed events or live user submissions.");
+  }
+  try {
+    const healthRes = await deps.db.query<NewsSourceHealthRow>(
+      `SELECT feed_id, provider, feed_url, status, items_fetched, items_matched, error_message, checked_at
+         FROM news_source_health
+        WHERE status = 'error'
+        ORDER BY feed_id ASC`,
+    );
+    dataNotes.push(...formatNewsSourceHealthNotes(healthRes.rows));
+  } catch {
+    /* table absent in older schemas; omit without breaking the feed */
   }
 
   return {

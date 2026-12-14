@@ -108,9 +108,25 @@ CREATE TABLE IF NOT EXISTS token_events (
   published_at     timestamptz,
   retrieved_at     timestamptz NOT NULL DEFAULT now(),
   payload_json     jsonb,
+  matched_by       text,
   is_demo          boolean NOT NULL DEFAULT false
 );
+ALTER TABLE token_events ADD COLUMN IF NOT EXISTS matched_by text;
 CREATE INDEX IF NOT EXISTS idx_events_token ON token_events(token_id, retrieved_at DESC);
+
+-- Health log for integrated RSS news feeds (#26).
+-- A feed outage surfaces as a source-health line on the timeline rather than
+-- silently presenting an empty feed.
+CREATE TABLE IF NOT EXISTS news_source_health (
+  feed_id         text PRIMARY KEY,
+  provider        text NOT NULL,
+  feed_url        text NOT NULL,
+  status          text NOT NULL CHECK (status IN ('ok', 'error')),
+  items_fetched   integer NOT NULL DEFAULT 0,
+  items_matched   integer NOT NULL DEFAULT 0,
+  error_message   text,
+  checked_at      timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS takes (
   id                            text PRIMARY KEY,

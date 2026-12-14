@@ -17,6 +17,7 @@ loadEnv();
 import { closePool } from "../lib/db";
 import { listTokens } from "../lib/repo";
 import { ingestEventsForToken } from "../lib/events";
+import { ingestNewsForTokens } from "../lib/news";
 
 async function main() {
   const tokens = await listTokens();
@@ -42,6 +43,19 @@ async function main() {
     );
     if (report.sources.length === 0) {
       failures.push(`${report.token}: ${report.errors.join(" | ")}`);
+    }
+  }
+
+  const newsReport = await ingestNewsForTokens(tokens);
+  totalInserted += newsReport.inserted;
+  totalSkipped += newsReport.skippedDuplicates;
+  if (newsReport.feeds.some((f) => f.status === "ok")) anySucceeded = true;
+  console.log(
+    `\nnews (${newsReport.matchedBy}): inserted=${newsReport.inserted} duplicates=${newsReport.skippedDuplicates} rejected=${newsReport.rejectedMatches}`,
+  );
+  for (const f of newsReport.feeds) {
+    if (f.status === "error") {
+      console.log(`  source-health: ${f.provider} unavailable (${f.error ?? "unknown error"})`);
     }
   }
 
