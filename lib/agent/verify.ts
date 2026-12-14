@@ -233,20 +233,59 @@ export interface VerifyContext {
   extraAllowed?: number[];
 }
 
+function groundedEventVocab(snapshot: BoundedSnapshot): Set<string> {
+  const allowed = new Set<string>();
+  const globalRe = new RegExp(EVENT_VOCAB.source, "gi");
+  for (const ev of snapshot.events ?? []) {
+    const corpus = `${ev.eventType} ${ev.title} ${ev.summary ?? ""}`;
+    for (const m of corpus.matchAll(globalRe)) {
+      allowed.add(m[0].toLowerCase());
+    }
+  }
+  return allowed;
+}
+
+function collectAllowedNumbers(snapshot: BoundedSnapshot): number[] {
+  const out = Object.values(snapshot.numbers).filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v),
+  );
+  const p = snapshot.profile;
+  if (p) {
+    for (const v of [
+      p.athUsd,
+      p.atlUsd,
+      p.circulatingSupply,
+      p.totalSupply,
+      p.maxSupply,
+      p.marketCapRank,
+    ]) {
+      if (typeof v === "number" && Number.isFinite(v)) out.push(v);
+    }
+  }
+  for (const ev of snapshot.events ?? []) {
+    const corpus = `${ev.title} ${ev.summary ?? ""}`;
+    for (const n of numeralsIn(corpus)) {
+      if (Number.isFinite(n.value)) out.push(n.value);
+    }
+  }
+  return out;
+}
+
 export function verifyTake(
   output: ModelOutput,
   ctx: VerifyContext,
 ): VerificationResult {
   const problems: VerificationProblem[] = [];
   const evidence: VerifiedEvidence[] = [];
-  const allowed = Object.values(ctx.snapshot.numbers).filter(
-    (v): v is number => typeof v === "number" && Number.isFinite(v),
-  );
+  const linkedEvents: VerificationResult["linkedEvents"] = [];
+  const allowed = collectAllowedNumbers(ctx.snapshot);
   const extra = ctx.extraAllowed ?? [];
+  const groundedEvents = groundedEventVocab(ctx.snapshot);
+  const eventVocabGlobal = new RegExp(EVENT_VOCAB.source, "gi");
 
   const take = output.take;
   if (!take) {
-    return { ok: problems.length === 0, problems, evidence, allowedNumbers: allowed };
+    return { ok: problems.length === 0, problems, evidence, linkedEvents, allowedNumbers: allowed };
   }
 
   const proseSurfaces: { where: string; text: string }[] = [
@@ -271,12 +310,15 @@ export function verifyTake(
         detail: `${surface.where} cites ${url[0]}; the agent has no web access and may not invent a source`,
       });
     }
-    const event = EVENT_VOCAB.exec(surface.text);
-    if (event) {
-      problems.push({
-        code: "unsupported_event",
-        detail: `${surface.where} claims a market event ("${event[0]}"), which is not present in the snapshot`,
-      });
+    for (const m of surface.text.matchAll(eventVocabGlobal)) {
+      const word = m[0];
+      if (!groundedEvents.has(word.toLowerCase())) {
+        problems.push({
+          code: "unsupported_event",
+          detail: `${surface.where} claims a market event ("${word}"), which is not present in the snapshot or sourced events`,
+        });
+        break;
+      }
     }
   }
 
@@ -307,6 +349,31 @@ export function verifyTake(
     });
   }
 
+  const eventsById = new Map((ctx.snapshot.events ?? []).map((ev) => [ev.id, ev]));
+  const seenEventIds = new Set<string>();
+  for (const link of take.linked_events ?? []) {
+    const ev = eventsById.get(link.event_id);
+    if (!ev) {
+      problems.push({
+        code: "unknown_linked_event",
+        detail: `linked_events cites "${link.event_id}", which is not in the provided sourced events`,
+      });
+      continue;
+    }
+    if (seenEventIds.has(ev.id)) continue;
+    seenEventIds.add(ev.id);
+    linkedEvents.push({
+      eventId: ev.id,
+      relationship: link.relationship,
+      title: ev.title,
+      sourceProvider: ev.sourceProvider,
+      sourceRef: ev.sourceRef,
+      sourceUrl: ev.sourceUrl,
+      occurredAt: ev.occurredAt,
+      retrievedAt: ev.retrievedAt,
+    });
+  }
+
   if (take.forecast) {
     const directional =
       take.stance === "bullish" ? ">=" : take.stance === "bearish" ? "<=" : null;
@@ -324,5 +391,5 @@ export function verifyTake(
     }
   }
 
-  return { ok: problems.length === 0, problems, evidence, allowedNumbers: allowed };
+  return { ok: problems.length === 0, problems, evidence, linkedEvents, allowedNumbers: allowed };
 }

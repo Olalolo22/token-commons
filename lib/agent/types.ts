@@ -74,6 +74,15 @@ export const ModelOutputSchema = z
           )
           .min(2)
           .max(6),
+        linked_events: z
+          .array(
+            z.object({
+              event_id: z.string().trim().min(1).max(80),
+              relationship: z.enum(["supports", "contradicts", "context"]).default("context"),
+            }),
+          )
+          .max(4)
+          .optional(),
       })
       .optional(),
   })
@@ -100,6 +109,18 @@ export interface VerifiedEvidence {
   claim: string;
 }
 
+/** A verified link to a sourced token event provided in the bounded context (#28, #18). */
+export interface VerifiedLinkedEvent {
+  eventId: string;
+  relationship: "supports" | "contradicts" | "context";
+  title: string;
+  sourceProvider: string;
+  sourceRef: string | null;
+  sourceUrl: string | null;
+  occurredAt: string | null;
+  retrievedAt: string;
+}
+
 export interface VerificationProblem {
   code:
     | "unknown_field"
@@ -107,6 +128,7 @@ export interface VerificationProblem {
     | "unsupported_numeric"
     | "unsupported_url"
     | "unsupported_event"
+    | "unknown_linked_event"
     | "missing_field"
     | "stance_forecast_mismatch"
     | "duplicate_evidence";
@@ -117,6 +139,7 @@ export interface VerificationResult {
   ok: boolean;
   problems: VerificationProblem[];
   evidence: VerifiedEvidence[];
+  linkedEvents: VerifiedLinkedEvent[];
   allowedNumbers: number[];
 }
 

@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "ingest:events": "tsx scripts/ingest-events.ts",
     "refresh:token-profiles": "tsx scripts/refresh-token-profiles.ts",
-    "test": "tsx --test lib/agent/agent.test.ts lib/attestation.test.ts lib/challenge-evidence.test.ts lib/challenge-response.test.ts lib/coingecko.test.ts lib/event-links.test.ts lib/feed.test.ts lib/format.test.ts lib/market.test.ts lib/notifications.test.ts lib/ratelimit.test.ts lib/revisions.test.ts lib/swap-amounts.test.ts lib/support.test.ts lib/take-input.test.ts lib/takes-coexist.test.ts lib/token-profile.test.ts lib/trade-direction.test.ts lib/wallet.test.ts"
+    "test": "tsx --test lib/agent/agent.test.ts lib/agent-context.test.ts lib/attestation.test.ts lib/challenge-evidence.test.ts lib/challenge-response.test.ts lib/coingecko.test.ts lib/event-links.test.ts lib/feed.test.ts lib/format.test.ts lib/market.test.ts lib/notifications.test.ts lib/ratelimit.test.ts lib/revisions.test.ts lib/swap-amounts.test.ts lib/support.test.ts lib/take-input.test.ts lib/takes-coexist.test.ts lib/token-profile.test.ts lib/trade-direction.test.ts lib/wallet.test.ts"
   },
   "dependencies": {
     "@solana/spl-token": "^0.4.15",

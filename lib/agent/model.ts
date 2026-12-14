@@ -40,6 +40,16 @@ function round4(v: number): number {
   return Number(v.toPrecision(4));
 }
 
+function pickFirstEvent(prompt: string): { id: string; provider: string; title: string } | null {
+  const m = /^- event_id:\s*([^\s|]+)\s*\|\s*type:[^|]+\|\s*provider:\s*([^|]+?)\s*\|\s*at:[^|]+\|\s*title:\s*(.+)$/m.exec(
+    prompt,
+  );
+  if (!m) return null;
+  const fullTitle = m[3].trim();
+  const title = fullTitle.split(" — ")[0]?.trim() || fullTitle;
+  return { id: m[1].trim(), provider: m[2].trim(), title };
+}
+
 export const deterministicStub: ModelAdapter = {
   label: "deterministic-stub",
   isLanguageModel: false,
@@ -64,13 +74,55 @@ export const deterministicStub: ModelAdapter = {
     }
 
     if (Math.sign(change24) !== Math.sign(change7d) || change24 === 0 || change7d === 0) {
-      return {
-        text: abstain(
-          "the 24h and 7d windows disagree on direction, so the snapshot supports a description but not a directional claim",
-        ),
-        adapter: deterministicStub.label,
-        latencyMs: Date.now() - started,
-      };
+      const sourcedEvent = pickFirstEvent(req.prompt);
+      if (!sourcedEvent) {
+        return {
+          text: abstain(
+            "the 24h and 7d windows disagree on direction and no sourced token events are present, so no grounded Take is supported",
+          ),
+          adapter: deterministicStub.label,
+          latencyMs: Date.now() - started,
+        };
+      }
+
+      const evidence: { field: string; note: string }[] = [
+        {
+          field: "price_change_percentage_24h",
+          note: "the daily window diverges from the weekly trend",
+        },
+        {
+          field: "price_change_percentage_7d_in_currency",
+          note: "the weekly window prevents a clean momentum call",
+        },
+      ];
+      if (volume !== null) {
+        evidence.push({
+          field: "total_volume",
+          note: "active turnover provides liquid price discovery while signals conflict",
+        });
+      }
+
+      const text = JSON.stringify({
+        decision: "publish",
+        confidence: 0.5,
+        take: {
+          title: "Mixed price windows: holding neutral while watching sourced developments",
+          stance: "neutral",
+          horizon_days: 14,
+          thesis: [
+            `At price ${round4(price)}, the 24h change (${change24 >= 0 ? "+" : ""}${change24.toFixed(2)}%) and 7d change (${change7d >= 0 ? "+" : ""}${change7d.toFixed(2)}%) disagree on direction, so the market snapshot alone does not justify a directional price target.`,
+            `A sourced record from ${sourcedEvent.provider} ("${sourcedEvent.title}") is present in the token feed and warrants monitoring over the horizon without forcing a speculative target.`,
+          ].join(" "),
+          invalidation_conditions: [
+            "The 24h and 7d windows align in the same direction on a fresh snapshot",
+            "A subsequent sourced event materially alters the token's risk profile",
+          ],
+          forecast: null,
+          evidence,
+          linked_events: [{ event_id: sourcedEvent.id, relationship: "context" }],
+        },
+      });
+      return { text, adapter: deterministicStub.label, latencyMs: Date.now() - started };
     }
 
     const bullish = change24 > 0;

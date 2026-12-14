@@ -1,10 +1,31 @@
 import { fetchSnapshot, MarketDataError, type MarketSnapshotPayload } from "../coingecko";
 import { execute, newId, nowIso, query, queryOne } from "../db";
-import { createTake, getSnapshot, getTokenById, insertSnapshot, parseJsonColumn } from "../repo";
+import {
+  createTake,
+  getSnapshot,
+  getTokenById,
+  insertSnapshot,
+  listEventsForToken,
+  parseJsonColumn,
+} from "../repo";
+import { getCachedTokenProfile } from "../token-profile";
 import { AGENT_SYSTEM_PROMPT, buildPrompt } from "./prompt";
-import { FRESHNESS_POLICY, gradeEvidence, toBoundedSnapshot, type BoundedSnapshot } from "./snapshot";
+import {
+  FRESHNESS_POLICY,
+  allowedNumbersOf,
+  gradeEvidence,
+  toBoundedEvents,
+  toBoundedProfile,
+  toBoundedSnapshot,
+  type BoundedSnapshot,
+} from "./snapshot";
 import { resolveAdapter, type ModelAdapter } from "./model";
-import { ModelOutputSchema, type ModelOutput, type VerificationProblem } from "./types";
+import {
+  ModelOutputSchema,
+  type ModelOutput,
+  type VerificationProblem,
+  type VerifiedLinkedEvent,
+} from "./types";
 import { verifyTake } from "./verify";
 import type { ForecastSpec } from "../types";
 
@@ -376,12 +397,15 @@ export async function runAgent(req: RunRequest): Promise<RunResult> {
           model_label: agent.model_label,
           mandate: agent.mandate_json ?? null,
           evidence_grade: result.evidenceGrade,
+          profile_present: contextMeta.profilePresent,
+          event_count: contextMeta.eventCount,
+          linked_event_ids: contextMeta.linkedEventIds,
           verified_facts: result.verifiedFacts,
           attempts: attemptsLog,
           prompt_chars: promptUsed.length,
           latency_ms: Date.now() - startedAt,
           hash_algorithm: "none",
-          note: "The prompt is rebuilt from the stored snapshot at audit time; only its size is kept here.",
+          note: "The prompt is rebuilt from the stored snapshot, cached profile, and sourced events at audit time; only its size is kept here.",
         }),
         nowIso(),
       ],
@@ -390,14 +414,32 @@ export async function runAgent(req: RunRequest): Promise<RunResult> {
     return result;
   };
 
+  const contextMeta = {
+    profilePresent: false,
+    eventCount: 0,
+    linkedEventIds: [] as string[],
+  };
+
   try {
-    // --- 1. snapshot -----------------------------------------------------
-    const obtained = await obtainSnapshot({
-      tokenId: token.id,
-      coingeckoId: token.coingecko_id,
-      forceSnapshotId: req.snapshotId ?? null,
-    });
-    const snapshot = obtained.bounded;
+    // --- 1. snapshot + cached profile + sourced events -------------------
+    const [obtained, cachedProfile, tokenEvents] = await Promise.all([
+      obtainSnapshot({
+        tokenId: token.id,
+        coingeckoId: token.coingecko_id,
+        forceSnapshotId: req.snapshotId ?? null,
+      }),
+      getCachedTokenProfile(token).catch(() => null),
+      listEventsForToken(token.id, 6).catch(() => []),
+    ]);
+    const boundedProfile = toBoundedProfile(cachedProfile);
+    const boundedEvents = toBoundedEvents(tokenEvents);
+    const snapshot: BoundedSnapshot = {
+      ...obtained.bounded,
+      ...(boundedProfile ? { profile: boundedProfile } : {}),
+      ...(boundedEvents.length > 0 ? { events: boundedEvents } : {}),
+    };
+    contextMeta.profilePresent = Boolean(boundedProfile);
+    contextMeta.eventCount = boundedEvents.length;
     if (snapshot.snapshotId !== "unavailable") base.snapshotId = snapshot.snapshotId;
 
     // --- 2. evidence gate ------------------------------------------------
@@ -413,12 +455,11 @@ export async function runAgent(req: RunRequest): Promise<RunResult> {
     }
 
     // --- 3. bounded prompt -> model -> schema -> verification -------------
-    const allowedNumbers = Object.values(snapshot.numbers).filter(
-      (v): v is number => typeof v === "number",
-    );
+    const allowedNumbers = allowedNumbersOf(snapshot);
     promptUsed = buildPrompt(snapshot, 14);
 
     let verifiedEvidence: ReturnType<typeof verifyTake>["evidence"] | null = null;
+    let verifiedLinkedEvents: VerifiedLinkedEvent[] = [];
     let published: ModelOutput["take"] | null = null;
 
     const MAX_ATTEMPTS = 2;
@@ -480,6 +521,7 @@ export async function runAgent(req: RunRequest): Promise<RunResult> {
       const result = verifyTake(out, { snapshot, extraAllowed });
       if (result.ok) {
         verifiedEvidence = result.evidence;
+        verifiedLinkedEvents = result.linkedEvents;
         published = out.take ?? null;
         attemptsLog.push({ attempt, outcome: "verified", problems: [] });
         break;
@@ -516,6 +558,8 @@ export async function runAgent(req: RunRequest): Promise<RunResult> {
         }
       : null;
 
+    contextMeta.linkedEventIds = verifiedLinkedEvents.map((e) => e.eventId);
+
     const takeId = await createTake({
       tokenId: token.id,
       authorType: "agent",
@@ -527,21 +571,40 @@ export async function runAgent(req: RunRequest): Promise<RunResult> {
       invalidationConditions: published.invalidation_conditions,
       forecast,
       baselineSnapshotId: snapshot.snapshotId,
-      evidence: verifiedEvidence.map((e) => ({
-        kind: "market_metric" as const,
-        claim: e.claim,
-        provider: snapshot.provider,
-        source_ref: `snapshot:${snapshot.snapshotId}#${e.field}`,
-        source_url: null,
-        observed_at: snapshot.observedAt,
-        retrieved_at: snapshot.retrievedAt,
-        payload_json: JSON.stringify({
-          snapshot_id: snapshot.snapshotId,
-          field: e.field,
-          value: e.value,
-          endpoint: snapshot.endpoint,
-          note: e.note,
-        }),
+      evidence: [
+        ...verifiedEvidence.map((e) => ({
+          kind: "market_metric" as const,
+          claim: e.claim,
+          provider: snapshot.provider,
+          source_ref: `snapshot:${snapshot.snapshotId}#${e.field}`,
+          source_url: null,
+          observed_at: snapshot.observedAt,
+          retrieved_at: snapshot.retrievedAt,
+          payload_json: JSON.stringify({
+            snapshot_id: snapshot.snapshotId,
+            field: e.field,
+            value: e.value,
+            endpoint: snapshot.endpoint,
+            note: e.note,
+          }),
+        })),
+        ...verifiedLinkedEvents.map((ev) => ({
+          kind: "external_source" as const,
+          claim: `${ev.title} (${ev.relationship})`,
+          provider: ev.sourceProvider,
+          source_ref: ev.sourceRef ?? `event:${ev.eventId}`,
+          source_url: ev.sourceUrl,
+          observed_at: ev.occurredAt,
+          retrieved_at: ev.retrievedAt,
+          payload_json: JSON.stringify({
+            event_id: ev.eventId,
+            relationship: ev.relationship,
+          }),
+        })),
+      ],
+      eventLinks: verifiedLinkedEvents.map((ev) => ({
+        eventId: ev.eventId,
+        relationship: ev.relationship,
       })),
       isDemo: agent.is_demo,
     });
