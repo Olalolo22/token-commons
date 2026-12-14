@@ -75,6 +75,26 @@ CREATE TABLE IF NOT EXISTS token_profiles (
 );
 CREATE INDEX IF NOT EXISTS idx_token_profiles_token ON token_profiles(token_id);
 
+-- Cached Solana onchain pool liquidity snapshots (PRODUCT §9 #3, §11; ARCH §6; #25).
+-- Stored strictly separately from `market_snapshots` (/coins/markets) so
+-- liquidity and market-snapshot provenance are never merged or fabricated.
+CREATE TABLE IF NOT EXISTS pool_snapshots (
+  id               text PRIMARY KEY,
+  token_id         text NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+  provider         text NOT NULL,
+  source_endpoint  text NOT NULL,
+  pool_address     text NOT NULL,
+  pool_name        text NOT NULL,
+  dex              text NOT NULL,
+  reserve_in_usd   double precision,
+  volume_24h_usd   double precision,
+  payload_json     jsonb NOT NULL,
+  observed_at      timestamptz,
+  retrieved_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_pool_snapshots_token
+  ON pool_snapshots(token_id, retrieved_at DESC);
+
 CREATE TABLE IF NOT EXISTS token_events (
   id               text PRIMARY KEY,
   token_id         text NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,

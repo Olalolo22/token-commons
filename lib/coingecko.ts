@@ -351,3 +351,110 @@ export async function fetchTokenProfile(coingeckoId: string): Promise<{
   };
 }
 
+export interface CoinGeckoOnchainPoolRaw {
+  id?: string;
+  type?: string;
+  attributes?: {
+    address?: string | null;
+    name?: string | null;
+    reserve_in_usd?: string | number | null;
+    volume_usd?: {
+      h24?: string | number | null;
+      h6?: string | number | null;
+      h1?: string | number | null;
+    } | null;
+    pool_created_at?: string | null;
+  } | null;
+  relationships?: {
+    dex?: {
+      data?: { id?: string | null } | null;
+    } | null;
+  } | null;
+}
+
+export interface CoinGeckoOnchainPool {
+  poolAddress: string;
+  poolName: string;
+  dex: string;
+  reserveInUsd: number | null;
+  volume24hUsd: number | null;
+  observedAt: string | null;
+  raw: CoinGeckoOnchainPoolRaw;
+}
+
+export const ONCHAIN_TOKEN_POOLS_ENDPOINT = (mint: string) =>
+  `/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools`;
+
+function parseOptionalUsd(v: string | number | null | undefined): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/**
+ * Normalise raw CoinGecko `/onchain/networks/solana/tokens/{mint}/pools` items.
+ *
+ * Unknown or missing reserves stay `null` — never coerced to `0` (§11).
+ * Results are ordered deepest-first by `reserveInUsd` (nulls last).
+ */
+export function parseOnchainPoolsResponse(
+  json: { data?: CoinGeckoOnchainPoolRaw[] | null } | null | undefined,
+): CoinGeckoOnchainPool[] {
+  const rows = Array.isArray(json?.data) ? json.data : [];
+  const out: CoinGeckoOnchainPool[] = [];
+
+  for (const row of rows) {
+    const attrs = row?.attributes;
+    const address = typeof attrs?.address === "string" ? attrs.address.trim() : "";
+    if (!address) continue;
+    const rawName = typeof attrs?.name === "string" ? attrs.name.trim() : "";
+    const rawDex =
+      typeof row?.relationships?.dex?.data?.id === "string"
+        ? row.relationships.dex.data.id.trim()
+        : "";
+    const observedAt =
+      typeof attrs?.pool_created_at === "string" && attrs.pool_created_at.trim()
+        ? attrs.pool_created_at.trim()
+        : null;
+
+    out.push({
+      poolAddress: address,
+      poolName: rawName || address.slice(0, 8),
+      dex: rawDex || "unknown",
+      reserveInUsd: parseOptionalUsd(attrs?.reserve_in_usd),
+      volume24hUsd: parseOptionalUsd(attrs?.volume_usd?.h24),
+      observedAt,
+      raw: row,
+    });
+  }
+
+  out.sort((a, b) => {
+    const ra = a.reserveInUsd ?? -1;
+    const rb = b.reserveInUsd ?? -1;
+    if (rb !== ra) return rb - ra;
+    const va = a.volume24hUsd ?? -1;
+    const vb = b.volume24hUsd ?? -1;
+    return vb - va;
+  });
+
+  return out;
+}
+
+/**
+ * Fetch Solana onchain pools for a mint from CoinGecko Onchain (#25).
+ *
+ * Cached by `lib/pools.ts` on the same cadence as market snapshots; never called
+ * uncached per page view when a warm `pool_snapshots` batch exists.
+ */
+export async function fetchOnchainTokenPools(mint: string): Promise<{
+  pools: CoinGeckoOnchainPool[];
+  sourceEndpoint: string;
+}> {
+  const sourceEndpoint = ONCHAIN_TOKEN_POOLS_ENDPOINT(mint);
+  const json = await getJson<{ data?: CoinGeckoOnchainPoolRaw[] }>(sourceEndpoint, 60);
+  return {
+    pools: parseOnchainPoolsResponse(json),
+    sourceEndpoint,
+  };
+}
+
