@@ -227,12 +227,22 @@ export async function insertSnapshot(args: {
   payload: unknown;
   observedAt: string | null;
   endpoint: string;
+  /** Optional override for backdated demo fixtures; defaults to now(). */
+  retrievedAt?: string;
 }): Promise<string> {
   const id = newId("snap");
   await execute(
     `INSERT INTO market_snapshots (id, token_id, provider, payload_json, observed_at, retrieved_at, source_endpoint)
      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)`,
-    [id, args.tokenId, args.provider, JSON.stringify(args.payload), args.observedAt, nowIso(), args.endpoint],
+    [
+      id,
+      args.tokenId,
+      args.provider,
+      JSON.stringify(args.payload),
+      args.observedAt,
+      args.retrievedAt ?? nowIso(),
+      args.endpoint,
+    ],
   );
   return id;
 }
@@ -397,6 +407,8 @@ export interface CreateTakeInput {
   /** Sourced token events cited by this Take (same token, max 8; #18). */
   eventLinks?: TakeEventLinkInput[];
   isDemo?: boolean;
+  /** Optional override for backdated demo fixtures; defaults to now(). */
+  createdAt?: string;
 }
 
 /**
@@ -413,10 +425,10 @@ export interface CreateTakeInput {
  */
 export async function createTake(input: CreateTakeInput): Promise<string> {
   const id = newId("take");
-  const now = nowIso();
+  const createdAt = input.createdAt ?? nowIso();
 
   await transaction(async (client) => {
-    await insertTakeTx(client, input, id, now);
+    await insertTakeTx(client, input, id, createdAt);
   });
 
   return id;

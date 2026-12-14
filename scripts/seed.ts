@@ -11,11 +11,17 @@
 import { config as loadEnv } from "dotenv";
 loadEnv();
 
-import { closePool, execute, query, queryOne } from "../lib/db";
+import { closePool, execute, queryOne } from "../lib/db";
 import { createTake, insertSnapshot, listTokens, upsertToken } from "../lib/repo";
 import { ingestEventsForToken } from "../lib/events";
-import { getJson } from "../lib/coingecko";
+import { getJson, type MarketSnapshotPayload } from "../lib/coingecko";
 import { refreshAllTokenProfiles } from "../lib/token-profile";
+import {
+  DEMO_ENGAGEMENT_PLAN,
+  EMBEDDED_DEMO_MARKETS,
+  buildBackdatedDemoSnapshots,
+  isoDaysAgo,
+} from "../lib/seed-timeline";
 
 const TOKENS = [
   { cg: "solana", net: "solana-mainnet-beta", addr: "So11111111111111111111111111111111111111112", sym: "SOL", name: "Solana" },
@@ -30,21 +36,32 @@ function uid(prefix: string) {
 }
 
 async function main() {
-  console.log("→ fetching live market data from CoinGecko");
-  const ids = TOKENS.map((t) => t.cg).join(",");
-  // Route through the shared client so the seed honours COINGECKO_PLAN and the
-  // matching auth header, exactly as every route does.
-  const markets = await getJson<any[]>(
-    `/coins/markets?vs_currency=usd&ids=${ids}&price_change_percentage=7d`,
-    0,
-  );
+  let markets: MarketSnapshotPayload[];
+  let usedLiveMarkets = false;
+  try {
+    console.log("→ fetching live market data from CoinGecko");
+    const ids = TOKENS.map((t) => t.cg).join(",");
+    // Route through the shared client so the seed honours COINGECKO_PLAN and the
+    // matching auth header, exactly as every route does.
+    markets = await getJson<MarketSnapshotPayload[]>(
+      `/coins/markets?vs_currency=usd&ids=${ids}&price_change_percentage=7d`,
+      0,
+    );
+    usedLiveMarkets = true;
+  } catch (err) {
+    console.warn(
+      `  ! CoinGecko unavailable (${err instanceof Error ? err.message : String(err)}); using embedded demo market fixtures`,
+    );
+    markets = Object.values(EMBEDDED_DEMO_MARKETS);
+  }
   const byId = new Map(markets.map((m) => [m.id, m]));
 
   // Fresh demo: clear the tables this script owns, keep the schema.
   await execute("TRUNCATE take_event_links, take_evidence, take_endorsements, take_challenges, take_evaluations, support_intents, paper_positions, trade_receipts, trade_intents, agent_runs, takes, market_snapshots, token_profiles, pool_snapshots, token_events, tokens, agents, wallet_identities, accounts RESTART IDENTITY CASCADE");
 
-  const now = new Date().toISOString();
   const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const accountsCreatedAt = isoDaysAgo(nowMs, 30);
 
   // ---- accounts (demo humans) -------------------------------------------
   const people = [
@@ -53,18 +70,18 @@ async function main() {
     { id: uid("acc"), name: "Sana Iqbal", wallet: "3xJjKzCkFbLmMkUzLhNcz4eZQ2RZk1oRnY5aQf6zXy7b" },
   ];
   for (const p of people) {
-    await execute("INSERT INTO accounts (id, display_name, created_at) VALUES ($1,$2,$3)", [p.id, p.name, now]);
+    await execute("INSERT INTO accounts (id, display_name, created_at) VALUES ($1,$2,$3)", [p.id, p.name, accountsCreatedAt]);
     await execute(
       "INSERT INTO wallet_identities (id, account_id, network, wallet_address, verified_at, is_payout_wallet) VALUES ($1,$2,$3,$4,$5,true)",
-      [uid("wid"), p.id, "solana-mainnet-beta", p.wallet, now],
+      [uid("wid"), p.id, "solana-mainnet-beta", p.wallet, accountsCreatedAt],
     );
   }
 
-  // ---- tokens + baseline snapshots --------------------------------------
+  // ---- tokens + 30-day demo snapshots + baseline snapshot ---------------
   const tokenRows: { id: string; cg: string; sym: string; price: number; snapId: string }[] = [];
   for (const t of TOKENS) {
-    const m = byId.get(t.cg);
-    if (!m) {
+    const m = byId.get(t.cg) ?? EMBEDDED_DEMO_MARKETS[t.cg];
+    if (!m || m.current_price === null) {
       console.warn(`  ! no market row for ${t.cg}, skipping`);
       continue;
     }
@@ -75,18 +92,36 @@ async function main() {
       name: t.name,
       coingecko_id: t.cg,
       decimals: 9,
-      metadata_source: "coingecko",
+      metadata_source: usedLiveMarkets ? "coingecko" : "demo-fixture",
     } as any);
     const tokenId = tokenRow.id;
+
+    // Backdate ~27 daily snapshots across the last 30 days (with an explicit
+    // 2-day gap) so the conviction/price chart renders immediately on a fresh seed (#40).
+    const backdated = buildBackdatedDemoSnapshots(t.sym, m, nowMs);
+    for (const snap of backdated) {
+      await insertSnapshot({
+        tokenId,
+        provider: usedLiveMarkets ? "CoinGecko (demo backfill)" : "demo-fixture",
+        payload: snap.payload,
+        observedAt: snap.observedAt,
+        endpoint: `/coins/markets?ids=${t.cg}#demo-backfill`,
+        retrievedAt: snap.retrievedAt,
+      });
+    }
+
     const snapId = await insertSnapshot({
       tokenId,
-      provider: "CoinGecko",
+      provider: usedLiveMarkets ? "CoinGecko" : "demo-fixture",
       payload: m,
-      observedAt: m.last_updated ?? null,
+      observedAt: m.last_updated ?? now,
       endpoint: `/coins/markets?ids=${t.cg}`,
+      retrievedAt: now,
     });
     tokenRows.push({ id: tokenId, cg: t.cg, sym: t.sym, price: m.current_price, snapId });
-    console.log(`  ${t.sym} $${m.current_price}  (${m.price_change_percentage_24h?.toFixed(2)}% 24h)`);
+    console.log(
+      `  ${t.sym} $${m.current_price}  (${m.price_change_percentage_24h?.toFixed(2)}% 24h, +${backdated.length} backdated snapshots)`,
+    );
   }
 
   const bySym = new Map(tokenRows.map((t) => [t.sym, t]));
@@ -112,12 +147,16 @@ async function main() {
         max_snapshot_age_minutes: 15,
         min_volume_usd: 100_000,
       }),
-      now,
+      accountsCreatedAt,
     ],
   );
 
   // ---- takes ------------------------------------------------------------
+  const planByKey = new Map(DEMO_ENGAGEMENT_PLAN.map((p) => [p.takeKey, p]));
+  const takeIdByKey = new Map<string, string>();
+
   async function addTake(args: {
+    takeKey: string;
     sym: string;
     authorType: "human" | "agent";
     authorId: string;
@@ -132,8 +171,10 @@ async function main() {
   }): Promise<string | null> {
     const tok = bySym.get(args.sym);
     if (!tok) return null;
+    const plan = planByKey.get(args.takeKey);
+    const createdAt = plan ? isoDaysAgo(nowMs, plan.takeDaysAgo) : now;
     const horizonAt = new Date(nowMs + args.days * 86_400_000).toISOString();
-    return createTake({
+    const id = await createTake({
       tokenId: tok.id,
       authorType: args.authorType,
       authorId: args.authorId,
@@ -153,16 +194,19 @@ async function main() {
       baselineSnapshotId: tok.snapId,
       parentTakeId: args.parent ?? null,
       isDemo: true,
+      createdAt,
       evidence: args.evidence.map((e) => ({
         kind: "market_metric" as const,
         claim: e.claim,
-        provider: "CoinGecko",
+        provider: usedLiveMarkets ? "CoinGecko" : "demo-fixture",
         source_ref: `coingecko:${tok.cg}`,
         source_url: `https://www.coingecko.com/en/coins/${tok.cg}`,
-        observed_at: now,
-        retrieved_at: now,
+        observed_at: createdAt,
+        retrieved_at: createdAt,
       })),
     });
+    takeIdByKey.set(args.takeKey, id);
+    return id;
   }
 
   const sol = bySym.get("SOL");
@@ -172,6 +216,7 @@ async function main() {
 
   if (sol) {
     const solBull = await addTake({
+      takeKey: "sol_bull",
       sym: "SOL",
       authorType: "human",
       authorId: people[0].id,
@@ -192,6 +237,7 @@ async function main() {
 
     if (solBull) {
       await addTake({
+        takeKey: "sol_fork",
         sym: "SOL",
         authorType: "human",
         authorId: people[1].id,
@@ -207,6 +253,7 @@ async function main() {
     }
 
     await addTake({
+      takeKey: "sol_neutral",
       sym: "SOL",
       authorType: "human",
       authorId: people[2].id,
@@ -218,11 +265,11 @@ async function main() {
       invalidations: ["Decisive break of either range boundary on volume"],
       evidence: [{ claim: `Spot price $${sol.price}`, ref: "coingecko" }],
     });
-
   }
 
   if (jup) {
     const jupId = await addTake({
+      takeKey: "jup_bull",
       sym: "JUP",
       authorType: "human",
       authorId: people[1].id,
@@ -237,9 +284,10 @@ async function main() {
 
     // A second independent root Take on the same token. Competing roots are the
     // point (D-011), so the demo must not read as one opinion per asset.
-    const jupRow = byId.get("jupiter-exchange-solana");
+    const jupRow = byId.get("jupiter-exchange-solana") ?? EMBEDDED_DEMO_MARKETS["jupiter-exchange-solana"];
     const jup7d = jupRow?.price_change_percentage_7d_in_currency ?? null;
     await addTake({
+      takeKey: "jup_bear",
       sym: "JUP",
       authorType: "human",
       authorId: people[2].id,
@@ -259,6 +307,7 @@ async function main() {
 
     if (jupId) {
       await addTake({
+        takeKey: "jup_fork",
         sym: "JUP",
         authorType: "human",
         authorId: people[0].id,
@@ -275,6 +324,7 @@ async function main() {
 
   if (jto) {
     await addTake({
+      takeKey: "jto_bear",
       sym: "JTO",
       authorType: "human",
       authorId: people[2].id,
@@ -290,6 +340,7 @@ async function main() {
 
   if (pyth) {
     await addTake({
+      takeKey: "pyth_neutral",
       sym: "PYTH",
       authorType: "human",
       authorId: people[0].id,
@@ -302,31 +353,35 @@ async function main() {
     });
   }
 
-  // ---- endorsements ------------------------------------------------------
-  const takes = await query<{ id: string }>("SELECT id FROM takes ORDER BY created_at");
-  for (let i = 0; i < takes.length; i++) {
-    for (let k = 0; k < (i % 3) + 1; k++) {
+  // ---- endorsements & challenges (spread over 30 days, causally ordered) -
+  for (const plan of DEMO_ENGAGEMENT_PLAN) {
+    const takeId = takeIdByKey.get(plan.takeKey);
+    if (!takeId) continue;
+
+    for (const e of plan.endorsements) {
+      const person = people[e.personIndex];
+      if (!person) continue;
       await execute(
         "INSERT INTO take_endorsements (take_id, account_id, created_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
-        [takes[i].id, people[k].id, now],
+        [takeId, person.id, isoDaysAgo(nowMs, e.daysAgo, e.offsetHours ?? 0)],
       );
     }
-  }
 
-  // ---- challenges --------------------------------------------------------
-  const firstTake = takes[0];
-  if (firstTake) {
-    await execute(
-      "INSERT INTO take_challenges (id, take_id, author_type, author_id, body, evidence_refs_json, is_demo, created_at) VALUES ($1,$2,'human',$3,$4,$5::jsonb,true,$6)",
-      [
-        uid("chal"),
-        firstTake.id,
-        people[2].id,
-        "The evidence cited is a price snapshot and a direction. It does not establish that sellers are exhausted — that is an interpretation layered on top. I am not disputing the price, only the inference.",
-        "[]",
-        now,
-      ],
-    );
+    for (const c of plan.challenges) {
+      const person = people[c.personIndex];
+      if (!person) continue;
+      await execute(
+        "INSERT INTO take_challenges (id, take_id, author_type, author_id, body, evidence_refs_json, is_demo, created_at) VALUES ($1,$2,'human',$3,$4,$5::jsonb,true,$6)",
+        [
+          uid("chal"),
+          takeId,
+          person.id,
+          c.body,
+          "[]",
+          isoDaysAgo(nowMs, c.daysAgo, c.offsetHours ?? 0),
+        ],
+      );
+    }
   }
 
   // ---- sourced token events ---------------------------------------------
@@ -345,12 +400,16 @@ async function main() {
   console.log(`  ${eventsWritten} sourced event(s) written`);
 
   // ---- cached token profiles (#15) --------------------------------------
-  const profileResults = await refreshAllTokenProfiles({ force: true });
-  const profilesWritten = profileResults.filter((r) => r.status === "refreshed").length;
-  for (const r of profileResults) {
-    if (r.status === "error") console.warn(`  ! profile ${r.symbol}: ${r.error}`);
+  try {
+    const profileResults = await refreshAllTokenProfiles({ force: true });
+    const profilesWritten = profileResults.filter((r) => r.status === "refreshed").length;
+    for (const r of profileResults) {
+      if (r.status === "error") console.warn(`  ! profile ${r.symbol}: ${r.error}`);
+    }
+    console.log(`  ${profilesWritten} token profile(s) cached`);
+  } catch (e) {
+    console.warn(`  ! token profiles skipped: ${e instanceof Error ? e.message : String(e)}`);
   }
-  console.log(`  ${profilesWritten} token profile(s) cached`);
 
   // ---- agent runs --------------------------------------------------------
   // Run the real pipeline once per token so the demo ships with genuine run
@@ -366,19 +425,21 @@ async function main() {
 
   const counts = await queryOne<{
     tokens: string;
+    snapshots: string;
     takes: string;
     evidence: string;
     events: string;
     runs: string;
   }>(
     `SELECT (SELECT COUNT(*) FROM tokens)::text AS tokens,
+            (SELECT COUNT(*) FROM market_snapshots)::text AS snapshots,
             (SELECT COUNT(*) FROM takes)::text AS takes,
             (SELECT COUNT(*) FROM take_evidence)::text AS evidence,
             (SELECT COUNT(*) FROM token_events)::text AS events,
             (SELECT COUNT(*) FROM agent_runs)::text AS runs`,
   );
   console.log(
-    `\n✓ seeded: ${counts?.tokens} tokens, ${counts?.takes} takes, ${counts?.evidence} evidence rows, ${counts?.events} token events, ${counts?.runs} agent runs`,
+    `\n✓ seeded: ${counts?.tokens} tokens, ${counts?.snapshots} snapshots, ${counts?.takes} takes, ${counts?.evidence} evidence rows, ${counts?.events} token events, ${counts?.runs} agent runs`,
   );
   await closePool();
 }
