@@ -246,6 +246,31 @@ export async function latestSnapshotForToken(tokenId: string): Promise<StoredSna
   );
 }
 
+/**
+ * The stored snapshot nearest `atIso`, within `windowMs` either side (#24).
+ *
+ * Used to score a metric that CoinGecko publishes no history series for — the
+ * snapshot actually taken at the horizon is the only honest source for it, and
+ * a spot read at evaluation time is not a substitute.
+ */
+export async function snapshotNearest(
+  tokenId: string,
+  atIso: string,
+  windowMs: number,
+): Promise<StoredSnapshot | undefined> {
+  const at = new Date(atIso).getTime();
+  if (Number.isNaN(at)) return undefined;
+  const fromIso = new Date(at - windowMs).toISOString();
+  const toIso = new Date(at + windowMs).toISOString();
+  return queryOne<StoredSnapshot>(
+    `SELECT * FROM market_snapshots
+      WHERE token_id = $1 AND retrieved_at >= $2 AND retrieved_at <= $3
+      ORDER BY ABS(EXTRACT(EPOCH FROM (retrieved_at - $4::timestamptz))) ASC
+      LIMIT 1`,
+    [tokenId, fromIso, toIso, new Date(at).toISOString()],
+  );
+}
+
 /* ------------------------------------------------------------------- takes */
 
 const TAKE_META_SELECT = `
@@ -616,7 +641,12 @@ export async function upsertEvaluation(e: Omit<Evaluation, "id" | "evaluated_at"
         metric, operator, target, baseline_value, observed_value, result, methodology_json, evaluated_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)
      ON CONFLICT (take_id, evaluation_policy_version) DO UPDATE SET
+       baseline_snapshot_id = EXCLUDED.baseline_snapshot_id,
        evaluation_snapshot_id = EXCLUDED.evaluation_snapshot_id,
+       metric = EXCLUDED.metric,
+       operator = EXCLUDED.operator,
+       target = EXCLUDED.target,
+       baseline_value = EXCLUDED.baseline_value,
        observed_value = EXCLUDED.observed_value,
        result = EXCLUDED.result,
        methodology_json = EXCLUDED.methodology_json,

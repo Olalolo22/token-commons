@@ -267,10 +267,38 @@ export async function fetchPriceSeries(
   return (json.prices ?? []).map(([t, p]) => ({ t, p }));
 }
 
-/** Current USD price only — used by the outcome evaluator. */
-export async function fetchPriceUsd(coingeckoId: string): Promise<number | null> {
-  const snap = await fetchSnapshot(coingeckoId);
-  return snap.current_price;
+/**
+ * Historical series over an explicit time range (#24).
+ *
+ * Unlike `fetchPriceSeries` (which asks for "the last N days as of now"), this
+ * takes the window itself, so a Take can be scored against the data at its
+ * declared horizon rather than against whatever is spot at evaluation time.
+ *
+ * Granularity is the provider's choice: 5-minutely inside the last 24h, hourly
+ * from 1 to 90 days, daily beyond that.
+ */
+export interface MarketChartRange {
+  prices: [number, number][];
+  market_caps: [number, number][];
+  total_volumes: [number, number][];
+}
+
+export async function fetchMarketChartRange(
+  coingeckoId: string,
+  fromMs: number,
+  toMs: number,
+): Promise<MarketChartRange> {
+  const from = Math.floor(fromMs / 1000);
+  const to = Math.floor(toMs / 1000);
+  const json = await getJson<Partial<MarketChartRange>>(
+    `/coins/${encodeURIComponent(coingeckoId)}/market_chart/range?vs_currency=usd&from=${from}&to=${to}`,
+    300,
+  );
+  return {
+    prices: json.prices ?? [],
+    market_caps: json.market_caps ?? [],
+    total_volumes: json.total_volumes ?? [],
+  };
 }
 
 export interface CoinGeckoProfilePayload {

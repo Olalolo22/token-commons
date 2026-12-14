@@ -111,10 +111,14 @@ A Take is scored only after its declared horizon, and only against the forecast 
 
 - Horizon not reached → nothing recorded.
 - No forecast spec → `not_evaluable`, never a guessed target.
-- Price cannot be sourced → `inconclusive`, and the Take stays open for retry.
-- Otherwise → `met` / `not_met` from the stored baseline against a freshly captured evaluation snapshot.
+- A forecast that does not compile (no threshold, or a `between` with a missing or inverted bound) → refused with a reason; `POST /api/outcomes/evaluate` answers `422`. Nothing is compared.
+- The declared metric cannot be read, from the baseline or at the horizon → `inconclusive` / `metric_unavailable`, and the Take stays open for retry.
+- No data point at the horizon → `inconclusive` / `no_horizon_data`, and the Take stays open for retry.
+- Otherwise → `met` / `not_met`, scoring the metric the Take named (`lib/metrics.ts`) against its value **at the horizon**, not at evaluation time.
 
-**Endorsement count is never an input.** Popularity is not correctness. The result is reproducible from stored snapshots rather than from a transient API read.
+The horizon value comes from `/coins/{id}/market_chart/range` for metrics with a published series (price, market cap, 24h volume) and from the stored `/coins/markets` snapshot nearest the horizon for the rest. `methodology_json` records the metric id, the payload field path, the resolved values, the horizon instant, the point used and the endpoint that supplied it, so the verdict can be re-derived from the stored row alone.
+
+**Endorsement count is never an input.** Popularity is not correctness.
 
 ---
 

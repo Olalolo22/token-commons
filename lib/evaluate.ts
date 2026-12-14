@@ -1,24 +1,58 @@
-import { fetchSnapshot } from "./coingecko";
+import { fetchMarketChartRange, type MarketChartRange } from "./coingecko";
 import { execute, nowIso } from "./db";
-import { getSnapshot, getTake, getTokenById, insertSnapshot, parseJsonColumn, upsertEvaluation } from "./repo";
-import { parseForecast } from "./types";
+import { getSnapshot, getTake, getTokenById, parseJsonColumn, snapshotNearest, upsertEvaluation } from "./repo";
+import { parseForecast, type ForecastSpec } from "./types";
+import {
+  HORIZON_SOURCE,
+  compare,
+  describeComparison,
+  horizonTolerance,
+  horizonWindowMs,
+  selectHorizonPoint,
+  seriesSpacing,
+  targetLabel,
+  validateForecastTarget,
+  type HorizonSelection,
+  type TimedValue,
+} from "./evaluate-core";
+import {
+  metricDefinition,
+  metricProvenance,
+  readMetric,
+  type MetricDefinition,
+  type SeriesKey,
+} from "./metrics";
 
 /**
  * Outcome evaluation.
  *
- * A Take is evaluated only after its declared horizon. The result is derived
- * from the Take's own declared forecast spec against a *stored* snapshot —
- * never from a live read the Take never saw, and never from popularity.
+ * A Take is evaluated only after its declared horizon. The verdict is the
+ * Take's own declared forecast — its named metric at its declared threshold —
+ * scored against data *at the horizon*, never against a spot read taken at
+ * evaluation time and never from popularity.
  *
- * A Take with no measurable forecast is `not_evaluable`, not a guessed target.
+ * Two rules keep the stored row true:
+ *   - the metric the Take named is the metric that is read, resolved through
+ *     the registry in `lib/metrics.ts`; an unreadable metric is inconclusive,
+ *     never a price fallback (#34);
+ *   - the value scored is the one at the horizon, from a history series or the
+ *     snapshot nearest it; no point at the horizon is inconclusive, never a
+ *     spot substitute (#24).
+ *
+ * A Take with no measurable forecast is `not_evaluable`, not a guessed target,
+ * and a forecast with no usable threshold is rejected before any comparison.
  */
 
-export const POLICY_VERSION = "tc-eval-1";
+export const POLICY_VERSION = "tc-eval-2";
+
+export type EvalResult = "met" | "not_met" | "inconclusive" | "not_evaluable";
 
 export interface EvalSummary {
   takeId: string;
-  result: "met" | "not_met" | "inconclusive" | "not_evaluable";
+  result: EvalResult;
   reason: string;
+  /** True when the Take's forecast cannot be compiled into a predicate (route answers 422). */
+  rejected?: boolean;
 }
 
 export async function evaluateTake(takeId: string): Promise<EvalSummary> {
@@ -50,6 +84,7 @@ export async function evaluateTake(takeId: string): Promise<EvalSummary> {
       result: "not_evaluable",
       methodology_json: JSON.stringify({
         policy: POLICY_VERSION,
+        horizon_at: new Date(horizon).toISOString(),
         note: "No structured forecast_spec was declared, so no numeric outcome can be asserted. Argument quality is a separate signal.",
       }),
     });
@@ -57,80 +92,125 @@ export async function evaluateTake(takeId: string): Promise<EvalSummary> {
     return { takeId, result: "not_evaluable", reason: "no_forecast_spec" };
   }
 
-  const baseline = await getSnapshot(take.baseline_snapshot_id);
-  const baselinePayload = baseline
-    ? parseJsonColumn<{ current_price?: number | null }>(baseline.payload_json)
-    : null;
-  const baselineValue = baselinePayload?.current_price ?? null;
+  const def = metricDefinition(forecast.metric);
+  if (!def) {
+    // No price fallback: a metric nobody can read is a claim nobody can score.
+    return await recordInconclusive(takeId, take.baseline_snapshot_id, forecast, "metric_unavailable", {
+      detail: `metric "${forecast.metric}" is not in the registry, so no field can be read for it`,
+    });
+  }
 
-  // Capture a *fresh* snapshot at evaluation time and store it, so the verdict
-  // is reproducible from data rather than a transient API read.
+  const check = validateForecastTarget(forecast);
+  if (!check.ok) {
+    await upsertEvaluation({
+      take_id: takeId,
+      evaluation_policy_version: POLICY_VERSION,
+      baseline_snapshot_id: take.baseline_snapshot_id,
+      evaluation_snapshot_id: null,
+      metric: def.id,
+      operator: forecast.operator,
+      target: null,
+      baseline_value: null,
+      observed_value: null,
+      result: "not_evaluable",
+      methodology_json: JSON.stringify({
+        policy: POLICY_VERSION,
+        metric: def.id,
+        field_path: metricProvenance(def).field_path,
+        horizon_at: new Date(horizon).toISOString(),
+        reason: check.reason,
+        detail: check.detail,
+        note: "The forecast does not compile into a predicate with a threshold, so there is nothing to compare. No verdict was written.",
+      }),
+    });
+    await execute("UPDATE takes SET status = 'resolved' WHERE id = $1", [takeId]);
+    return { takeId, result: "not_evaluable", reason: check.reason, rejected: true };
+  }
+  const validated = check.forecast;
+
+  const baselineSnap = await getSnapshot(take.baseline_snapshot_id);
+  const baselineRead = readMetric(
+    baselineSnap ? parseJsonColumn(baselineSnap.payload_json) : null,
+    def.id,
+  );
+  if (!("value" in baselineRead)) {
+    return await recordInconclusive(takeId, take.baseline_snapshot_id, forecast, "metric_unavailable", {
+      detail: `baseline: ${baselineRead.unavailable}`,
+      extra: {
+        metric: def.id,
+        field_path: metricProvenance(def).field_path,
+        horizon_at: new Date(horizon).toISOString(),
+        baseline_snapshot_id: take.baseline_snapshot_id,
+      },
+    });
+  }
+
   const token = await getTokenById(take.token_id);
 
   if (!token?.coingecko_id) {
     return { takeId, result: "not_evaluable", reason: "token_has_no_coingecko_id" };
   }
 
-  let observed: number | null = null;
-  let evalSnapshotId: string | null = null;
-  let unavailableReason: string | null = null;
-
-  try {
-    const snap = await fetchSnapshot(token.coingecko_id);
-    evalSnapshotId = await insertSnapshot({
-      tokenId: token.id,
-      provider: "CoinGecko",
-      payload: snap,
-      observedAt: snap.last_updated,
-      endpoint: `/coins/markets?ids=${token.coingecko_id}`,
+  const observed = await readAtHorizon(def, token.id, token.coingecko_id, horizon, now);
+  if (!observed.ok) {
+    return await recordInconclusive(takeId, take.baseline_snapshot_id, forecast, observed.reason, {
+      detail: observed.detail,
+      extra: {
+        metric: def.id,
+        field_path: metricProvenance(def).field_path,
+        horizon_at: new Date(horizon).toISOString(),
+        baseline_value: baselineRead.value,
+        sources_tried: observed.sourcesTried,
+      },
     });
-    observed = snap.current_price;
-  } catch (err) {
-    unavailableReason = err instanceof Error ? err.message : String(err);
   }
 
-  if (observed === null || Number.isNaN(observed)) {
-    await upsertEvaluation({
-      take_id: takeId,
-      evaluation_policy_version: POLICY_VERSION,
-      baseline_snapshot_id: take.baseline_snapshot_id,
-      evaluation_snapshot_id: null,
-      metric: forecast.metric,
-      operator: forecast.operator,
-      target: targetLabel(forecast),
-      baseline_value: baselineValue,
-      observed_value: null,
-      result: "inconclusive",
-      methodology_json: JSON.stringify({
-        policy: POLICY_VERSION,
-        reason: "market_data_unavailable",
-        error: unavailableReason,
-        note: "No verdict is recorded when the evaluation price cannot be sourced. The Take stays open for a retry.",
-      }),
-    });
-    return { takeId, result: "inconclusive", reason: "market_data_unavailable" };
-  }
-
-  const cmp = compare(observed, forecast);
-  const result: "met" | "not_met" = cmp ? "met" : "not_met";
+  const met = compare(observed.value, validated);
+  const result: "met" | "not_met" = met ? "met" : "not_met";
+  const provenance = metricProvenance(def);
 
   await upsertEvaluation({
     take_id: takeId,
     evaluation_policy_version: POLICY_VERSION,
     baseline_snapshot_id: take.baseline_snapshot_id,
-    evaluation_snapshot_id: evalSnapshotId,
-    metric: forecast.metric,
+    evaluation_snapshot_id: observed.snapshotId,
+    metric: def.id,
     operator: forecast.operator,
-    target: targetLabel(forecast),
-    baseline_value: baselineValue,
-    observed_value: observed,
+    target: targetLabel(forecast, validated),
+    baseline_value: baselineRead.value,
+    observed_value: observed.value,
     result,
     methodology_json: JSON.stringify({
       policy: POLICY_VERSION,
+      metric: def.id,
+      field_path: provenance.field_path,
+      unit: provenance.unit,
+      direction: provenance.direction,
       quote_unit: forecast.quote_unit,
-      comparison: describeComparison(forecast),
-      observed_at: nowIso(),
-      note: "Evaluated against the Take's own declared forecast at its declared horizon. Endorsement count and support amount are not inputs to this result.",
+      comparison: describeComparison(forecast, validated),
+      horizon_at: new Date(horizon).toISOString(),
+      baseline: {
+        value: baselineRead.value,
+        snapshot_id: take.baseline_snapshot_id,
+        retrieved_at: baselineSnap?.retrieved_at ?? null,
+        provider_observed_at: baselineSnap?.observed_at ?? null,
+        endpoint: baselineSnap?.source_endpoint ?? null,
+      },
+      observed: {
+        value: observed.value,
+        at: new Date(observed.selection.t).toISOString(),
+        drift_ms: observed.selection.driftMs,
+        tolerance_ms: observed.selection.toleranceMs,
+        source: observed.source,
+        endpoint: observed.endpoint,
+        series_key: observed.seriesKey,
+        window: observed.window,
+        snapshot_id: observed.snapshotId,
+        snapshot_provider_observed_at: observed.snapshotObservedAt,
+        series_spacing_ms: observed.spacingMs,
+      },
+      evaluated_at: nowIso(),
+      note: "Evaluated against the Take's own declared metric and threshold at its declared horizon. Endorsement count and support amount are not inputs to this result.",
     }),
   });
 
@@ -138,33 +218,164 @@ export async function evaluateTake(takeId: string): Promise<EvalSummary> {
   return { takeId, result, reason: "evaluated" };
 }
 
-function compare(observed: number, f: NonNullable<ReturnType<typeof parseForecast>>): boolean {
-  switch (f.operator) {
-    case ">":
-      return observed > (f.target ?? Infinity);
-    case ">=":
-      return observed >= (f.target ?? Infinity);
-    case "<":
-      return observed < (f.target ?? -Infinity);
-    case "<=":
-      return observed <= (f.target ?? -Infinity);
-    case "between":
-      return (
-        f.target_low !== undefined &&
-        f.target_high !== undefined &&
-        observed >= f.target_low &&
-        observed <= f.target_high
-      );
-    default:
-      return false;
+/**
+ * Record an inconclusive row and leave the Take unresolved.
+ *
+ * `metric_unavailable` and `no_horizon_data` are conditions to retry, not
+ * verdicts: the result column says `inconclusive`, both values stay null, and
+ * the Take stays open.
+ */
+async function recordInconclusive(
+  takeId: string,
+  baselineSnapshotId: string | null,
+  forecast: ForecastSpec,
+  reason: "metric_unavailable" | "no_horizon_data" | "horizon_source_error",
+  detail: { detail: string; extra?: Record<string, unknown> },
+): Promise<EvalSummary> {
+  await upsertEvaluation({
+    take_id: takeId,
+    evaluation_policy_version: POLICY_VERSION,
+    baseline_snapshot_id: baselineSnapshotId,
+    evaluation_snapshot_id: null,
+    metric: forecast.metric,
+    operator: forecast.operator,
+    target: null,
+    baseline_value: null,
+    observed_value: null,
+    result: "inconclusive",
+    methodology_json: JSON.stringify({
+      policy: POLICY_VERSION,
+      reason,
+      detail: detail.detail,
+      ...detail.extra,
+      note: "No verdict is recorded when the declared metric or horizon data cannot be resolved. The Take stays open for a retry.",
+    }),
+  });
+  return { takeId, result: "inconclusive", reason };
+}
+
+/* ------------------------------------------------------------- horizon read */
+
+type HorizonRead =
+  | {
+      ok: true;
+      value: number;
+      selection: HorizonSelection;
+      source: typeof HORIZON_SOURCE.series | typeof HORIZON_SOURCE.snapshot;
+      endpoint: string;
+      seriesKey: SeriesKey | null;
+      window: { from: string; to: string } | null;
+      snapshotId: string | null;
+      snapshotObservedAt: string | null;
+      spacingMs: number | null;
+    }
+  | {
+      ok: false;
+      reason: "no_horizon_data" | "horizon_source_error";
+      detail: string;
+      sourcesTried: string[];
+    };
+
+function toTimed(points: [number, number][] | undefined): TimedValue[] {
+  return (points ?? []).map(([t, v]) => ({ t, v: typeof v === "number" ? v : null }));
+}
+
+/**
+ * Resolve the declared metric at the declared horizon.
+ *
+ * The history series is tried first because it is sampled at the moment the
+ * horizon names. Metrics with no published series fall back to the stored
+ * snapshot nearest the horizon. If neither yields a value inside tolerance the
+ * answer is "no data", never today's spot reading.
+ */
+async function readAtHorizon(
+  def: MetricDefinition,
+  tokenId: string,
+  coingeckoId: string,
+  horizonMs: number,
+  nowMs: number,
+): Promise<HorizonRead> {
+  const tried: string[] = [];
+  let errored = false;
+  let cleanMiss = false;
+
+  if (def.series) {
+    const windowMs = horizonWindowMs(nowMs - horizonMs);
+    const fromMs = horizonMs - windowMs;
+    const toMs = Math.min(horizonMs + windowMs, nowMs);
+    const endpoint = `/coins/${encodeURIComponent(coingeckoId)}/market_chart/range?vs_currency=usd&from=${Math.floor(fromMs / 1000)}&to=${Math.floor(toMs / 1000)}`;
+    try {
+      const range = await fetchMarketChartRange(coingeckoId, fromMs, toMs);
+      const points = toTimed(range[def.series as keyof MarketChartRange]);
+      const spacing = seriesSpacing(points);
+      const tolerance = horizonTolerance(spacing);
+      const selection = selectHorizonPoint(points, horizonMs, tolerance);
+      tried.push(`${endpoint} -> ${points.length} ${def.series} points`);
+      cleanMiss = true;
+      if (selection) {
+        return {
+          ok: true,
+          value: selection.value,
+          selection,
+          source: HORIZON_SOURCE.series,
+          endpoint,
+          seriesKey: def.series,
+          window: { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString() },
+          snapshotId: null,
+          snapshotObservedAt: null,
+          spacingMs: spacing,
+        };
+      }
+    } catch (err) {
+      errored = true;
+      tried.push(`${endpoint} -> ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-}
 
-function targetLabel(f: NonNullable<ReturnType<typeof parseForecast>>): string {
-  if (f.operator === "between") return `${f.target_low}–${f.target_high} ${f.quote_unit}`;
-  return `${f.operator} ${f.target} ${f.quote_unit}`;
-}
+  try {
+    const snap = await snapshotNearest(
+      tokenId,
+      new Date(horizonMs).toISOString(),
+      HORIZON_SOURCE.snapshotToleranceMs,
+    );
+    if (!snap) {
+      cleanMiss = true;
+      tried.push("stored snapshots -> none within tolerance of the horizon");
+    } else {
+      const read = readMetric(parseJsonColumn(snap.payload_json), def.id);
+      if ("value" in read) {
+        const at = new Date(snap.retrieved_at).getTime();
+        return {
+          ok: true,
+          value: read.value,
+          selection: {
+            t: at,
+            value: read.value,
+            driftMs: at - horizonMs,
+            toleranceMs: HORIZON_SOURCE.snapshotToleranceMs,
+          },
+          source: HORIZON_SOURCE.snapshot,
+          endpoint: snap.source_endpoint,
+          seriesKey: null,
+          window: null,
+          snapshotId: snap.id,
+          snapshotObservedAt: snap.observed_at,
+          spacingMs: null,
+        };
+      }
+      cleanMiss = true;
+      tried.push(`stored snapshot ${snap.id} -> ${read.unavailable}`);
+    }
+  } catch (err) {
+    errored = true;
+    tried.push(`stored snapshots -> ${err instanceof Error ? err.message : String(err)}`);
+  }
 
-function describeComparison(f: NonNullable<ReturnType<typeof parseForecast>>): string {
-  return `${f.metric} ${f.operator} ${targetLabel(f)}`;
+  const reason = errored && !cleanMiss ? "horizon_source_error" : "no_horizon_data";
+  return {
+    ok: false,
+    reason,
+    detail: tried.join("; "),
+    sourcesTried: tried,
+  };
 }

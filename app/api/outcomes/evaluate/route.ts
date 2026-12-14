@@ -43,6 +43,13 @@ export async function POST(req: NextRequest) {
 
   const summary = await evaluateTake(takeId);
 
+  // A forecast that does not compile into a predicate (no threshold, or a
+  // `between` with a missing or inverted bound) is a rejected request, not a
+  // scored outcome: nothing was compared, so answer 422 with the reason.
+  if (summary.rejected) {
+    return NextResponse.json({ ok: false, ...summary }, { status: 422 });
+  }
+
   if (wantsJson) return NextResponse.json({ ok: true, ...summary });
 
   return NextResponse.redirect(new URL(`/take/${takeId}`, req.url), { status: 303 });
