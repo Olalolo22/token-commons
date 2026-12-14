@@ -272,3 +272,54 @@ export async function fetchPriceUsd(coingeckoId: string): Promise<number | null>
   const snap = await fetchSnapshot(coingeckoId);
   return snap.current_price;
 }
+
+export interface CoinGeckoProfilePayload {
+  id?: string;
+  symbol?: string;
+  name?: string;
+  description?: { en?: string | null } | null;
+  categories?: Array<string | null> | null;
+  links?: {
+    homepage?: Array<string | null> | null;
+    twitter_screen_name?: string | null;
+    blockchain_site?: Array<string | null> | null;
+    chat_url?: Array<string | null> | null;
+  } | null;
+  genesis_date?: string | null;
+  market_cap_rank?: number | null;
+  sentiment_votes_up_percentage?: number | null;
+  watchlist_portfolio_users?: number | null;
+  last_updated?: string | null;
+  market_data?: {
+    ath?: { usd?: number | null } | null;
+    atl?: { usd?: number | null } | null;
+    ath_date?: { usd?: string | null } | null;
+    atl_date?: { usd?: string | null } | null;
+    circulating_supply?: number | null;
+    total_supply?: number | null;
+    max_supply?: number | null;
+  } | null;
+}
+
+export const TOKEN_PROFILE_ENDPOINT = (coingeckoId: string) =>
+  `/coins/${encodeURIComponent(coingeckoId)}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false`;
+
+/**
+ * Fetch a token's profile record from CoinGecko.
+ *
+ * Called only by the refresh script / background job — never per page view (#15).
+ */
+export async function fetchTokenProfile(coingeckoId: string): Promise<{
+  payload: CoinGeckoProfilePayload;
+  sourceEndpoint: string;
+  observedAt: string | null;
+}> {
+  const sourceEndpoint = TOKEN_PROFILE_ENDPOINT(coingeckoId);
+  const payload = await getJson<CoinGeckoProfilePayload>(sourceEndpoint, 0);
+  return {
+    payload,
+    sourceEndpoint,
+    observedAt: payload.last_updated ?? null,
+  };
+}
+

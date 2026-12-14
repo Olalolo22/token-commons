@@ -26,7 +26,7 @@ export function explorerTxUrl(signature: string): string {
   return `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
 }
 
-export function shortAddress(address: string): string {
+export function abbreviateAddress(address: string): string {
   if (!address) return "—";
   if (address.length <= 12) return address;
   return `${address.slice(0, 4)}…${address.slice(-4)}`;

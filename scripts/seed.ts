@@ -15,6 +15,7 @@ import { closePool, execute, query, queryOne } from "../lib/db";
 import { createTake, insertSnapshot, listTokens, upsertToken } from "../lib/repo";
 import { ingestEventsForToken } from "../lib/events";
 import { getJson } from "../lib/coingecko";
+import { refreshAllTokenProfiles } from "../lib/token-profile";
 
 const TOKENS = [
   { cg: "solana", net: "solana-mainnet-beta", addr: "So11111111111111111111111111111111111111112", sym: "SOL", name: "Solana" },
@@ -40,7 +41,7 @@ async function main() {
   const byId = new Map(markets.map((m) => [m.id, m]));
 
   // Fresh demo: clear the tables this script owns, keep the schema.
-  await execute("TRUNCATE take_event_links, take_evidence, take_endorsements, take_challenges, take_evaluations, support_intents, paper_positions, trade_receipts, trade_intents, agent_runs, takes, market_snapshots, token_events, tokens, agents, wallet_identities, accounts RESTART IDENTITY CASCADE");
+  await execute("TRUNCATE take_event_links, take_evidence, take_endorsements, take_challenges, take_evaluations, support_intents, paper_positions, trade_receipts, trade_intents, agent_runs, takes, market_snapshots, token_profiles, token_events, tokens, agents, wallet_identities, accounts RESTART IDENTITY CASCADE");
 
   const now = new Date().toISOString();
   const nowMs = Date.now();
@@ -342,6 +343,14 @@ async function main() {
     }
   }
   console.log(`  ${eventsWritten} sourced event(s) written`);
+
+  // ---- cached token profiles (#15) --------------------------------------
+  const profileResults = await refreshAllTokenProfiles({ force: true });
+  const profilesWritten = profileResults.filter((r) => r.status === "refreshed").length;
+  for (const r of profileResults) {
+    if (r.status === "error") console.warn(`  ! profile ${r.symbol}: ${r.error}`);
+  }
+  console.log(`  ${profilesWritten} token profile(s) cached`);
 
   // ---- agent runs --------------------------------------------------------
   // Run the real pipeline once per token so the demo ships with genuine run

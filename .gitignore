@@ -7,3 +7,5 @@ data/*.db-journal
 *.tsbuildinfo
 next-env.d.ts
 data/
+target/
+.anchor/

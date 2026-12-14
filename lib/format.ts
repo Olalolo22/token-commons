@@ -26,10 +26,12 @@ export function compact(n: number | null | undefined): string {
   return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
 
-export function shortAddr(a: string): string {
+export function abbreviateAddr(a: string): string {
   if (!a || a.length < 10) return a || "—";
   return `${a.slice(0, 4)}…${a.slice(-4)}`;
 }
+
+export const shortAddr = abbreviateAddr;
 
 export function relativeTime(iso: string | null | undefined, nowMs: number = Date.now()): string {
   if (!iso) return "—";

@@ -1,19 +1,24 @@
 import type { PoolClient } from "pg";
 import { execute, newId, nowIso, query, queryOne, transaction } from "./db";
-import type {
-  Challenge,
-  Evaluation,
-  Evidence,
-  ForecastSpec,
-  Stance,
-  PaperDirection,
-  PaperPosition,
-  PaperPositionWithAuthor,
-  Take,
-  TakeWithMeta,
-  Token,
-  TokenEvent,
-  TokenEventType,
+import {
+  buildChallengeResponse,
+  parseChallengeEvidenceRefs,
+  type Challenge,
+  type ChallengeEvidenceRef,
+  type ChallengeResponse,
+  type Evaluation,
+  type Evidence,
+  type ForecastSpec,
+  type Stance,
+  type PaperDirection,
+  type PaperPosition,
+  type PaperPositionWithAuthor,
+  type Take,
+  type TakeEventLinkInput,
+  type TakeWithMeta,
+  type Token,
+  type TokenEvent,
+  type TokenEventType,
 } from "./types";
 
 /**
@@ -264,7 +269,6 @@ const TAKE_META_SELECT = `
             WHERE s.id = t.baseline_snapshot_id) AS baseline_retrieved_at,
          GREATEST(
            t.created_at,
-           COALESCE((SELECT MAX(e.created_at) FROM take_endorsements e WHERE e.take_id = t.id), t.created_at),
            COALESCE((SELECT MAX(c.created_at) FROM take_challenges c WHERE c.take_id = t.id), t.created_at),
            COALESCE((SELECT MAX(f.created_at) FROM takes f WHERE f.parent_take_id = t.id), t.created_at)
          ) AS last_activity_at
@@ -360,14 +364,16 @@ export interface CreateTakeInput {
   /** Set when this Take restates a prior published version (PRODUCT §4). */
   versionOfTakeId?: string | null;
   evidence: Omit<Evidence, "id" | "take_id">[];
+  /** Sourced token events cited by this Take (same token, max 8; #18). */
+  eventLinks?: TakeEventLinkInput[];
   isDemo?: boolean;
 }
 
 /**
- * Create a Take and its evidence atomically.
+ * Create a Take, its evidence, and its event links atomically.
  *
- * A Take with half its evidence would misrepresent the argument, so both rows
- * land in one transaction or neither does.
+ * A Take with half its evidence or links would misrepresent the argument, so
+ * all rows land in one transaction or none do.
  *
  * A revision additionally moves the prior version's status to `superseded` in
  * the same transaction. That is the only column it touches: the prior title,
@@ -452,6 +458,14 @@ export async function insertTakeTx(
     );
   }
 
+  for (const link of input.eventLinks ?? []) {
+    await client.query(
+      `INSERT INTO take_event_links (take_id, event_id, relationship, created_at)
+       VALUES ($1,$2,$3,$4)`,
+      [id, link.eventId, link.relationship, now],
+    );
+  }
+
   return id;
 }
 
@@ -486,15 +500,63 @@ export async function endorse(takeId: string, accountId: string): Promise<boolea
   return changed > 0;
 }
 
+/** Ids of Takes on `tokenId` that `accountId` has already endorsed. */
+export async function listEndorsedTakeIdsForToken(
+  accountId: string,
+  tokenId: string,
+): Promise<string[]> {
+  const rows = await query<{ take_id: string }>(
+    `SELECT e.take_id
+       FROM take_endorsements e
+       JOIN takes t ON t.id = e.take_id
+      WHERE e.account_id = $1 AND t.token_id = $2`,
+    [accountId, tokenId],
+  );
+  return rows.map((r) => r.take_id);
+}
+
+/** Agent ids whose disclosed operator is `accountId` (for author-only response auth). */
+export async function listOperatedAgentIds(accountId: string): Promise<string[]> {
+  const rows = await query<{ id: string }>(
+    "SELECT id FROM agents WHERE operator_account_id = $1",
+    [accountId],
+  );
+  return rows.map((r) => r.id);
+}
+
 /* --------------------------------------------------------------- challenges */
 
-export async function createChallenge(args: {
+export interface CreateChallengeInput {
   takeId: string;
   authorType: "human" | "agent";
   authorId: string;
   body: string;
-  evidenceRefs: string[];
-}): Promise<string> {
+  evidenceRefs: ChallengeEvidenceRef[];
+}
+
+export async function insertChallengeTx(
+  client: Pick<PoolClient, "query">,
+  args: CreateChallengeInput,
+  id: string = newId("chal"),
+  now: string = nowIso(),
+): Promise<string> {
+  await client.query(
+    `INSERT INTO take_challenges (id, take_id, author_type, author_id, body, evidence_refs_json, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
+    [
+      id,
+      args.takeId,
+      args.authorType,
+      args.authorId,
+      args.body,
+      JSON.stringify(args.evidenceRefs),
+      now,
+    ],
+  );
+  return id;
+}
+
+export async function createChallenge(args: CreateChallengeInput): Promise<string> {
   const id = newId("chal");
   await execute(
     `INSERT INTO take_challenges (id, take_id, author_type, author_id, body, evidence_refs_json, created_at)
@@ -514,8 +576,14 @@ export async function createChallenge(args: {
 
 export async function listChallenges(
   takeId: string,
-): Promise<(Challenge & { author_name: string | null })[]> {
-  return query<Challenge & { author_name: string | null }>(
+): Promise<
+  (Challenge & {
+    author_name: string | null;
+    evidenceRefs: ChallengeEvidenceRef[];
+    response: ChallengeResponse | null;
+  })[]
+> {
+  const rows = await query<Challenge & { author_name: string | null }>(
     `SELECT c.*,
             COALESCE(acc.display_name,
                      left(wi.wallet_address, 4) || '…' || right(wi.wallet_address, 4)) AS author_name
@@ -525,6 +593,11 @@ export async function listChallenges(
      WHERE c.take_id = $1 ORDER BY c.created_at ASC`,
     [takeId],
   );
+  return rows.map((row) => ({
+    ...row,
+    evidenceRefs: parseChallengeEvidenceRefs(row.evidence_refs_json),
+    response: buildChallengeResponse(row),
+  }));
 }
 
 /* -------------------------------------------------------------- evaluations */

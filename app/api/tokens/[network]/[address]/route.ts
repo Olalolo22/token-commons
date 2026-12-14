@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { latestSnapshotForToken, parseJsonColumn } from "@/lib/repo";
 import { resolveTokenForPage } from "@/lib/search";
 import { marketForToken } from "@/lib/market";
+import { getCachedTokenProfile } from "@/lib/token-profile";
 import type { MarketSnapshotPayload } from "@/lib/coingecko";
 
 export const dynamic = "force-dynamic";
@@ -9,12 +10,14 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/tokens/{network}/{address}
  *
- * Token metadata plus the latest provider-stamped market snapshot.
+ * Token metadata plus the latest provider-stamped market snapshot and cached
+ * token profile.
  *
  * `freshness` says whether that snapshot was fetched for this request
  * ("live"), served from a recent stored copy ("cached"), or could not be
  * retrieved at all ("unavailable"). A caller must not render a cached or
- * unavailable value as current.
+ * unavailable value as current. Profile metadata is read strictly from cache
+ * (`token_profiles`) and never triggers an outbound CoinGecko call per view.
  */
 export async function GET(
   _req: NextRequest,
@@ -29,9 +32,10 @@ export async function GET(
     return NextResponse.json({ error: "unknown token" }, { status: 404 });
   }
 
-  const [market, stored] = await Promise.all([
+  const [market, stored, profile] = await Promise.all([
     marketForToken(token.id),
     latestSnapshotForToken(token.id),
+    getCachedTokenProfile(token),
   ]);
 
   const storedPayload = stored
@@ -51,6 +55,7 @@ export async function GET(
         metadataSource: token.metadata_source,
         isDemo: token.is_demo,
       },
+      profile,
       market: {
         provider: "CoinGecko",
         freshness: market.freshness,

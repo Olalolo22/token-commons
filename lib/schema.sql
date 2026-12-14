@@ -62,6 +62,19 @@ CREATE TABLE IF NOT EXISTS market_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_snapshot_token ON market_snapshots(token_id, retrieved_at DESC);
 
+-- Cached token profile metadata (PRODUCT §8 layer 1, §11; #15).
+-- Populated by `npm run refresh:token-profiles` (and seed), never fetched per page view.
+CREATE TABLE IF NOT EXISTS token_profiles (
+  id               text PRIMARY KEY,
+  token_id         text NOT NULL UNIQUE REFERENCES tokens(id) ON DELETE CASCADE,
+  provider         text NOT NULL,
+  source_endpoint  text NOT NULL,
+  payload_json     jsonb NOT NULL,
+  observed_at      timestamptz,
+  retrieved_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_token_profiles_token ON token_profiles(token_id);
+
 CREATE TABLE IF NOT EXISTS token_events (
   id               text PRIMARY KEY,
   token_id         text NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
@@ -147,24 +160,30 @@ CREATE TABLE IF NOT EXISTS take_challenges (
   evidence_refs_json jsonb,
   response_body      text,
   responded_at       timestamptz,
+  response_edited_at timestamptz,
   is_demo            boolean NOT NULL DEFAULT false,
   created_at         timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE take_challenges ADD COLUMN IF NOT EXISTS response_edited_at timestamptz;
 CREATE INDEX IF NOT EXISTS idx_challenge_take ON take_challenges(take_id, created_at DESC);
 
--- PRODUCT §9: an in-app indication that someone challenged or forked your Take.
--- Deliberately not email or push: the record lives with the account that owns
--- the Take, and a reader can only mark their own rows read.
+-- PRODUCT §9: an in-app indication that someone challenged, forked, or answered
+-- your challenge on a Take. Deliberately not email or push: the record lives
+-- with the recipient account, and a reader can only mark their own rows read.
 CREATE TABLE IF NOT EXISTS notifications (
   id                    text PRIMARY KEY,
   recipient_account_id  text NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  kind                  text NOT NULL CHECK (kind IN ('challenge','fork')),
+  kind                  text NOT NULL CONSTRAINT notifications_kind_check
+                          CHECK (kind IN ('challenge','fork','challenge_response')),
   actor_account_id      text REFERENCES accounts(id) ON DELETE SET NULL,
   take_id               text NOT NULL REFERENCES takes(id) ON DELETE CASCADE,
   challenge_id          text REFERENCES take_challenges(id) ON DELETE CASCADE,
   read_at               timestamptz,
   created_at            timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_kind_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check
+  CHECK (kind IN ('challenge','fork','challenge_response'));
 CREATE INDEX IF NOT EXISTS idx_notifications_recipient
   ON notifications(recipient_account_id, created_at DESC);
 
@@ -289,3 +308,28 @@ CREATE TABLE IF NOT EXISTS nonces (
   expires_at      timestamptz NOT NULL,
   used_at         timestamptz
 );
+
+-- On-chain Take attestation records (PRODUCT §4, ARCHITECTURE §8, D-001, #20).
+-- Tracks pre-broadcast submission, confirmed PDA publication, and failed-write
+-- retry state. Authoritative verification always compares against the chain PDA.
+CREATE TABLE IF NOT EXISTS take_attestations (
+  id              text PRIMARY KEY,
+  take_id         text NOT NULL UNIQUE REFERENCES takes(id) ON DELETE CASCADE,
+  network         text NOT NULL,
+  program_id      text NOT NULL,
+  pda_address     text NOT NULL,
+  author_wallet   text NOT NULL,
+  author_kind     integer NOT NULL CHECK (author_kind IN (0, 1)),
+  take_id_hash    text NOT NULL,
+  content_hash    text NOT NULL,
+  schema_version  text NOT NULL,
+  status          text NOT NULL DEFAULT 'submitted'
+                    CHECK (status IN ('submitted','confirmed','failed')),
+  tx_signature    text UNIQUE,
+  slot            bigint,
+  published_at    timestamptz,
+  error_message   text,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_take_attestations_pda ON take_attestations(pda_address);

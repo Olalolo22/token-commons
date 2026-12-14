@@ -79,14 +79,14 @@ export function TakeComposer({
     .split("\n")
     .map((s) => s.trim())
     .filter(Boolean);
-  const bodyTooShort = body.trim().length < 40;
-  const titleTooShort = title.trim().length < 6;
+  const bodyTooBrief = body.trim().length < 40;
+  const titleTooBrief = title.trim().length < 6;
   const invalidationsMissing = invalidationsList.length === 0;
   const canSubmit =
     signedIn &&
     !submitting &&
-    !bodyTooShort &&
-    !titleTooShort &&
+    !bodyTooBrief &&
+    !titleTooBrief &&
     !invalidationsMissing &&
     tokenId !== "";
 
@@ -440,9 +440,9 @@ export function TakeComposer({
           <p className="text-[11.5px] text-ink-500">
             {!signedIn
               ? "Connect a wallet to publish."
-              : titleTooShort
+              : titleTooBrief
                 ? "Add a title of at least 6 characters."
-                : bodyTooShort
+                : bodyTooBrief
                   ? `Add ${40 - body.trim().length} more characters of thesis.`
                   : invalidationsMissing
                     ? "Name at least one condition that would prove this Take wrong."
