@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { latestSnapshotForToken, parseJsonColumn } from "@/lib/repo";
 import { resolveTokenForPage } from "@/lib/search";
 import { marketForToken } from "@/lib/market";
+import { poolsForToken } from "@/lib/pools";
 import { getCachedTokenProfile } from "@/lib/token-profile";
 import type { MarketSnapshotPayload } from "@/lib/coingecko";
 
@@ -10,8 +11,8 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/tokens/{network}/{address}
  *
- * Token metadata plus the latest provider-stamped market snapshot and cached
- * token profile.
+ * Token metadata plus the latest provider-stamped market snapshot, cached
+ * token profile, and cached Solana onchain pool liquidity context (#25).
  *
  * `freshness` says whether that snapshot was fetched for this request
  * ("live"), served from a recent stored copy ("cached"), or could not be
@@ -32,10 +33,11 @@ export async function GET(
     return NextResponse.json({ error: "unknown token" }, { status: 404 });
   }
 
-  const [market, stored, profile] = await Promise.all([
+  const [market, stored, profile, liquidity] = await Promise.all([
     marketForToken(token.id),
     latestSnapshotForToken(token.id),
     getCachedTokenProfile(token),
+    poolsForToken(token.id),
   ]);
 
   const storedPayload = stored
@@ -56,6 +58,7 @@ export async function GET(
         isDemo: token.is_demo,
       },
       profile,
+      liquidity,
       market: {
         provider: "CoinGecko",
         freshness: market.freshness,

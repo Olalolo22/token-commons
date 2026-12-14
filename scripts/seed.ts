@@ -41,7 +41,7 @@ async function main() {
   const byId = new Map(markets.map((m) => [m.id, m]));
 
   // Fresh demo: clear the tables this script owns, keep the schema.
-  await execute("TRUNCATE take_event_links, take_evidence, take_endorsements, take_challenges, take_evaluations, support_intents, paper_positions, trade_receipts, trade_intents, agent_runs, takes, market_snapshots, token_profiles, token_events, tokens, agents, wallet_identities, accounts RESTART IDENTITY CASCADE");
+  await execute("TRUNCATE take_event_links, take_evidence, take_endorsements, take_challenges, take_evaluations, support_intents, paper_positions, trade_receipts, trade_intents, agent_runs, takes, market_snapshots, token_profiles, pool_snapshots, token_events, tokens, agents, wallet_identities, accounts RESTART IDENTITY CASCADE");
 
   const now = new Date().toISOString();
   const nowMs = Date.now();

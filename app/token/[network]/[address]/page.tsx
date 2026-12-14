@@ -9,12 +9,14 @@ import {
 } from "@/lib/repo";
 import { resolveTokenForPage } from "@/lib/search";
 import { priceSeriesForToken } from "@/lib/market";
+import { poolsForToken } from "@/lib/pools";
 import { getCachedTokenProfile } from "@/lib/token-profile";
 import { currentAccountId } from "@/lib/session";
 import { abbreviateAddr, compact, pct, usd } from "@/lib/format";
 import { Badge, FreshnessNote } from "@/components/ui";
 import { Sparkline } from "@/components/sparkline";
 import { TokenAboutPanel } from "@/components/token-about-panel";
+import { TokenLiquidityPanel } from "@/components/token-liquidity-panel";
 import { TokenFeedSurface } from "@/components/token-feed-surface";
 
 export const dynamic = "force-dynamic";
@@ -39,10 +41,11 @@ export default async function TokenPage({
 
   const initialSort: FeedSort = query.sort === "active" ? "active" : "latest";
 
-  const [feed, series, profile, events, roots, accountId] = await Promise.all([
+  const [feed, series, profile, pools, events, roots, accountId] = await Promise.all([
     buildTokenFeed(token.network, token.address, initialSort, { limit: 25 }),
     priceSeriesForToken(token.id, 7),
     getCachedTokenProfile(token),
+    poolsForToken(token.id),
     listEventsForToken(token.id, 50),
     listRootTakesForToken(token.id),
     currentAccountId(),
@@ -108,9 +111,17 @@ export default async function TokenPage({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-5">
               <Fig label="Market cap" value={compact(m.marketCapUsd)} />
               <Fig label="Volume 24h" value={compact(m.volume24hUsd)} />
+              <Fig
+                label="Deepest pool"
+                value={
+                  pools.deepestPool?.reserveInUsd != null
+                    ? usd(pools.deepestPool.reserveInUsd)
+                    : "unavailable"
+                }
+              />
               <div className="flex flex-col gap-0.5">
                 <span className="text-[10.5px] uppercase tracking-wider text-ink-400">
                   Root Takes ({roots.length})
@@ -145,14 +156,19 @@ export default async function TokenPage({
         </section>
       </header>
 
-      {/* BODY: unified living surface (About + inline Composer + 5-kind Timeline | Discussion rail + Spot Trade) */}
+      {/* BODY: unified living surface (About + Liquidity + inline Composer + 5-kind Timeline | Discussion rail + Spot Trade) */}
       <TokenFeedSurface
         initialFeed={feed}
         initialEvents={events}
         initialEndorsedTakeIds={endorsedTakeIds}
         viewerAccountId={accountId}
         operatedAgentIds={operatedAgentIds}
-        aboutSlot={<TokenAboutPanel profile={profile} symbol={token.symbol} />}
+        aboutSlot={
+          <div className="flex flex-col gap-6">
+            <TokenAboutPanel profile={profile} symbol={token.symbol} />
+            <TokenLiquidityPanel pools={pools} symbol={token.symbol} />
+          </div>
+        }
       />
     </div>
   );
