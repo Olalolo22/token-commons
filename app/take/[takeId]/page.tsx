@@ -29,8 +29,23 @@ import { isDevnetDemoToken, TEST_MINT_ADDRESS } from "@/lib/swap-config";
 import { parseForecast, parseInvalidations } from "@/lib/types";
 import { parseJsonColumn } from "@/lib/repo";
 import { SupportContribution } from "@/components/support-contribution";
+import { TakeAttestationCard } from "@/components/take-attestation-card";
 import { readSupportAssetCached } from "@/lib/support-chain";
 import { formatAtoms } from "@/lib/swap-amounts";
+import {
+  TAKE_ATTESTATION_SCHEMA_VERSION,
+  attestationExplorerUrl,
+  attestationNetwork,
+  buildAttestTakeArgs,
+  configuredAttestationProgramId,
+  deriveTakeAttestationPda,
+  toHex,
+  verifyTakeOnChain,
+} from "@/lib/attestation";
+import {
+  getTakeAttestation,
+  listVerifiedWalletsForTakeAuthor,
+} from "@/lib/attestation-store";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +68,8 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     laterRevisions,
     authorAgent,
     linkedEvents,
+    attestationRecord,
+    authorWallets,
   ] = await Promise.all([
     listEvidence(take.id),
     listChallenges(take.id),
@@ -67,7 +84,20 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     listLaterRevisions(take.id),
     take.author_type === "agent" ? agentById(take.author_id) : Promise.resolve(undefined),
     listLinkedEventsForTake(take.id),
+    getTakeAttestation(take.id),
+    listVerifiedWalletsForTakeAuthor(take),
   ]);
+
+  const attestationData = buildAttestTakeArgs(take);
+  const attestationProgramId = configuredAttestationProgramId();
+  const attestationPda = attestationProgramId
+    ? deriveTakeAttestationPda(attestationData.args.takeId, attestationProgramId)[0].toBase58()
+    : null;
+  const attestationVerification = await verifyTakeOnChain({
+    take,
+    programId: attestationProgramId,
+    expectedAuthorWallets: authorWallets,
+  });
 
   // Support is an optional surface: if no mint is configured or it cannot be
   // read, the page still renders — the section simply does not appear.
@@ -88,7 +118,7 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
     take.author_id === accountId &&
     take.status !== "superseded" &&
     laterRevisions.length === 0;
-  // Author-only challenge response: human author or agent Take's disclosed operator (#16).
+  // Author-only challenge response & on-chain attestation: human author or agent Take's disclosed operator (#16, #20).
   const canRespondToChallenges =
     !!accountId &&
     (take.author_type === "human"
@@ -690,6 +720,32 @@ export default async function TakePage({ params }: { params: Promise<{ takeId: s
               captured {baseline ? relativeTime(baseline.retrieved_at) : "—"} at publication
             </span>
           </section>
+
+          <TakeAttestationCard
+            takeId={take.id}
+            schemaVersion={TAKE_ATTESTATION_SCHEMA_VERSION}
+            takeIdHash={toHex(attestationData.args.takeId)}
+            contentHash={toHex(attestationData.args.contentHash)}
+            canonicalJson={attestationData.canonicalJsonText}
+            network={attestationNetwork()}
+            programId={attestationProgramId ? attestationProgramId.toBase58() : null}
+            pda={attestationPda}
+            pdaExplorerUrl={
+              attestationPda ? attestationExplorerUrl("address", attestationPda) : null
+            }
+            initialRecord={
+              attestationRecord
+                ? {
+                    ...attestationRecord,
+                    txExplorerUrl: attestationRecord.tx_signature
+                      ? attestationExplorerUrl("tx", attestationRecord.tx_signature)
+                      : null,
+                  }
+                : null
+            }
+            initialVerification={attestationVerification}
+            canAttest={canRespondToChallenges}
+          />
         </aside>
       </div>
     </div>
