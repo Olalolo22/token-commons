@@ -136,6 +136,8 @@ export interface InsertTokenEventInput {
   occurredAt: string | null;
   publishedAt: string | null;
   payload: unknown;
+  /** Routing provenance when matched from a news feed (e.g. `model:<id>` or `rules`). */
+  matchedBy?: string | null;
   isDemo: boolean;
 }
 
@@ -156,8 +158,8 @@ export async function insertTokenEvent(e: InsertTokenEventInput): Promise<boolea
   await execute(
     `INSERT INTO token_events
        (id, token_id, event_type, title, summary, source_provider, source_ref, source_url,
-        occurred_at, published_at, retrieved_at, payload_json, is_demo)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)`,
+        occurred_at, published_at, retrieved_at, payload_json, matched_by, is_demo)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)`,
     [
       newId("evt"),
       e.tokenId,
@@ -171,6 +173,7 @@ export async function insertTokenEvent(e: InsertTokenEventInput): Promise<boolea
       e.publishedAt,
       nowIso(),
       e.payload ? JSON.stringify(e.payload) : null,
+      e.matchedBy ?? null,
       e.isDemo,
     ],
   );

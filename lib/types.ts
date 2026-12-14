@@ -44,6 +44,8 @@ export interface TokenEvent {
   published_at: string | null;
   retrieved_at: string;
   payload_json: string | null;
+  /** Routing provenance when matched from a news feed (e.g. `model:<id>` or `rules`). */
+  matched_by?: string | null;
   is_demo: boolean;
 }
 
