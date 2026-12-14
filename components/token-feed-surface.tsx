@@ -823,6 +823,23 @@ function StreamRow({
         {take.title}
       </Link>
 
+      {take.compiledForecast ? (
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="tnum inline-flex items-center gap-1.5 rounded-md border border-ink-700/80 bg-ink-950/70 px-2 py-0.5 text-ink-200">
+            <span className="text-[10px] uppercase tracking-wider text-ink-500">Claim</span>
+            <span>{take.compiledForecast.summary}</span>
+          </span>
+          {take.stanceConsistency === "inconsistent" ? (
+            <span
+              title={take.consistencyWarning ?? "Stance disagrees with compiled predicate"}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-300"
+            >
+              ⚠ stance/predicate mismatch
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
       <p className="line-clamp-2 text-[12.5px] leading-relaxed text-ink-400">{take.body}</p>
 
       {linkedEvents.length > 0 ? (

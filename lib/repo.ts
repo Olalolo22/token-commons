@@ -387,6 +387,8 @@ export interface CreateTakeInput {
   horizonAt: string;
   invalidationConditions: string[];
   forecast: ForecastSpec | null;
+  /** Pre-compiled executable predicate stored alongside forecast_spec_json (#33). */
+  forecastCompiled?: unknown | null;
   baselineSnapshotId: string | null;
   parentTakeId?: string | null;
   /** Set when this Take restates a prior published version (PRODUCT §4). */
@@ -437,9 +439,9 @@ export async function insertTakeTx(
     `INSERT INTO takes (
        id, token_id, author_type, author_id, title, body, stance,
        horizon_type, horizon_value, horizon_at, invalidation_conditions_json,
-       forecast_spec_json, baseline_snapshot_id, status, parent_take_id,
-       version_of_take_id, is_demo, created_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,'timestamp',$8,$9,$10::jsonb,$11::jsonb,$12,'open',$13,$14,$15,$16)`,
+       forecast_spec_json, forecast_compiled_json, baseline_snapshot_id, status,
+       parent_take_id, version_of_take_id, is_demo, created_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,'timestamp',$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,'open',$14,$15,$16,$17)`,
     [
       id,
       input.tokenId,
@@ -452,6 +454,7 @@ export async function insertTakeTx(
       input.horizonAt,
       JSON.stringify(input.invalidationConditions),
       input.forecast ? JSON.stringify(input.forecast) : null,
+      input.forecastCompiled ? JSON.stringify(input.forecastCompiled) : null,
       input.baselineSnapshotId,
       input.parentTakeId ?? null,
       versionOfTakeId,

@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { currentAccountId } from "@/lib/session";
 import { createTake, getTake, getToken, getTokenById, insertSnapshot, listRevisions, listRootTakesForToken, recentTakes } from "@/lib/repo";
+import { compileForecast, resolveTakePredicateRead } from "@/lib/compile-forecast";
 import { listLinkedEventsForTakes, validateTakeEventLinks } from "@/lib/event-links";
 import { marketForToken } from "@/lib/market";
+import { metricIds } from "@/lib/metrics";
 import { notifyForkCreated } from "@/lib/notifications";
 import { RATE_LIMITS, rateLimiter } from "@/lib/ratelimit";
 import { checkRevisionTarget } from "@/lib/revisions";
@@ -19,6 +21,7 @@ export async function GET(req: NextRequest) {
     takes: takes.map((t) => ({
       ...t,
       linkedEvents: linkedByTake.get(t.id) ?? [],
+      ...resolveTakePredicateRead(t),
     })),
   });
 }
@@ -44,6 +47,37 @@ export async function POST(req: NextRequest) {
     );
   }
   const input = parsed.data;
+
+  // Compile on write (#33): refuse any forecast that nothing can settle with
+  // HTTP 422 before touching rate limits or snapshots. Prose-only Takes
+  // (`forecast: null`) still create and remain `not_evaluable`.
+  const forecast: ForecastSpec | null = input.forecast
+    ? {
+        metric: input.forecast.metric,
+        operator: input.forecast.operator,
+        target: input.forecast.target,
+        target_low: input.forecast.target_low,
+        target_high: input.forecast.target_high,
+        quote_unit: input.forecast.quote_unit,
+      }
+    : null;
+
+  let forecastCompiled = null;
+  if (forecast) {
+    const compiled = compileForecast(forecast, input.horizonDays);
+    if (!compiled.ok) {
+      return NextResponse.json(
+        {
+          error: compiled.reason,
+          code: compiled.code,
+          detail: compiled.detail,
+          validMetrics: metricIds(),
+        },
+        { status: 422 },
+      );
+    }
+    forecastCompiled = compiled.predicate;
+  }
 
   // Take creation writes to the feed and DB, so cap each account before any
   // token lookup or snapshot insert. See RATE_LIMITS in lib/ratelimit.ts.
@@ -126,30 +160,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (input.forecast) {
-    if (input.forecast.operator === "between") {
-      if (input.forecast.target_low === undefined || input.forecast.target_high === undefined) {
-        return NextResponse.json(
-          { error: "a 'between' forecast needs both target_low and target_high" },
-          { status: 400 },
-        );
-      }
-    } else if (typeof input.forecast.target !== "number") {
-      return NextResponse.json({ error: "a numeric forecast needs a target" }, { status: 400 });
-    }
-  }
-
   const horizonAt = new Date(Date.now() + input.horizonDays * 86_400_000).toISOString();
-  const forecast: ForecastSpec | null = input.forecast
-    ? {
-        metric: input.forecast.metric,
-        operator: input.forecast.operator,
-        target: input.forecast.target,
-        target_low: input.forecast.target_low,
-        target_high: input.forecast.target_high,
-        quote_unit: input.forecast.quote_unit,
-      }
-    : null;
 
   const evidence = input.evidence.map((e) => ({
     kind: e.kind,
@@ -171,6 +182,7 @@ export async function POST(req: NextRequest) {
     horizonAt,
     invalidationConditions: input.invalidationConditions,
     forecast,
+    forecastCompiled,
     baselineSnapshotId: snapshotId,
     parentTakeId: input.parentTakeId ?? null,
     versionOfTakeId: input.versionOfTakeId ?? null,
@@ -192,6 +204,6 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  return NextResponse.json({ ok: true, takeId }, { status: 201 });
+  return NextResponse.json({ ok: true, takeId, compiledForecast: forecastCompiled }, { status: 201 });
 }
 
